@@ -11,6 +11,10 @@ const cloudinary = require("../config/cloudinary");
 // Controllers should not depend on BackgroundServices folder structure.
 const { dispatchMail } = require("../utils/dispatchMail");
 const { createLog } = require("../utils/createLog");
+const {
+  normaliseWhatsAppPhone,
+  buildCustomerWhatsAppText,
+} = require("../utils/bookingOps");
 
 // ---------------- BRAND + COPY (Corporate Standards) ----------------
 //
@@ -235,6 +239,9 @@ function sanitizeUpdatesForRole(req, updates) {
 
     // ✅ Quote is admin-only
     delete clean.quote;
+
+    // ✅ Container ops (agent ref, deadlines) are admin-only
+    delete clean.ops;
   }
 
   return clean;
@@ -2205,6 +2212,16 @@ async function cloneShipment(req, res) {
       ports: source.ports,
       cargo,
 
+      // Ops: keep carrier + box/haulage choice; refs, BL and deadlines start fresh
+      ops: source.ops
+        ? {
+            carrier: source.ops.carrier || "",
+            boxOnly: source.ops.boxOnly,
+            customerBufferHours: source.ops.customerBufferHours,
+            deadlines: [],
+          }
+        : undefined,
+
       // New for this booking
       shippingDate,
       customerNotes:
@@ -2250,6 +2267,171 @@ async function cloneShipment(req, res) {
   }
 }
 
+// ---------------- CONTAINER OPS (agent ref, carrier, deadlines) ----------------
+
+const OPS_STRING_FIELDS = ["agentBookingRef", "carrier", "blNumber"];
+
+function parseOptionalDate(val) {
+  if (val === null || val === "") return null;
+  if (val === undefined) return undefined;
+  const d = new Date(val);
+  return Number.isNaN(d.getTime()) ? "invalid" : d;
+}
+
+/**
+ * PATCH /shipments/:id/ops  (admin)
+ * Body: any of { agentBookingRef, carrier, boxOnly, requestedAt, blNumber,
+ *                customerBufferHours, deadlines: [{ _id?, type, location, at,
+ *                action, customerDueAt?, customerDueManual?, completedAt? }] }
+ * Fields you send are replaced; fields you omit are kept.
+ * deadlines, if sent, replaces the whole list.
+ */
+async function updateOps(req, res) {
+  try {
+    const { id } = req.params;
+    const body = req.body || {};
+
+    const shipment = await Shipment.findOne({ _id: id, isDeleted: false });
+    if (!shipment) {
+      return res.status(404).json({ message: "Shipment not found" });
+    }
+
+    const current =
+      shipment.ops && typeof shipment.ops.toObject === "function"
+        ? shipment.ops.toObject()
+        : shipment.ops || {};
+    const next = { ...current };
+
+    for (const f of OPS_STRING_FIELDS) {
+      if (body[f] !== undefined) next[f] = String(body[f] ?? "").trim();
+    }
+
+    if (body.boxOnly !== undefined) {
+      next.boxOnly =
+        body.boxOnly === null || body.boxOnly === ""
+          ? undefined
+          : Boolean(body.boxOnly);
+    }
+
+    if (body.requestedAt !== undefined) {
+      const d = parseOptionalDate(body.requestedAt);
+      if (d === "invalid") {
+        return res.status(400).json({ message: "Invalid requestedAt" });
+      }
+      next.requestedAt = d || undefined;
+    }
+
+    if (body.customerBufferHours !== undefined) {
+      const n = Number(body.customerBufferHours);
+      if (!Number.isFinite(n) || n < 0) {
+        return res.status(400).json({ message: "Invalid customerBufferHours" });
+      }
+      next.customerBufferHours = n;
+    }
+
+    if (body.deadlines !== undefined) {
+      if (!Array.isArray(body.deadlines)) {
+        return res.status(400).json({ message: "deadlines must be an array" });
+      }
+      const cleaned = [];
+      for (const [i, dl] of body.deadlines.entries()) {
+        const at = parseOptionalDate(dl?.at);
+        if (!at || at === "invalid") {
+          return res
+            .status(400)
+            .json({ message: `Deadline ${i + 1}: a valid date/time is required` });
+        }
+        const completedAt = parseOptionalDate(dl.completedAt);
+        const customerDueAt = parseOptionalDate(dl.customerDueAt);
+        if (completedAt === "invalid" || customerDueAt === "invalid") {
+          return res
+            .status(400)
+            .json({ message: `Deadline ${i + 1}: invalid date` });
+        }
+        const item = {
+          type: dl.type,
+          location: String(dl.location ?? "").trim(),
+          at,
+          action: String(dl.action ?? "").trim(),
+          customerDueManual: Boolean(dl.customerDueManual),
+          customerDueAt: dl.customerDueManual ? customerDueAt || undefined : undefined,
+          completedAt: completedAt || undefined,
+        };
+        if (dl._id && mongoose.isValidObjectId(dl._id)) item._id = dl._id;
+        cleaned.push(item);
+      }
+      next.deadlines = cleaned.sort((a, b) => a.at - b.at);
+    }
+
+    shipment.ops = next;
+    await shipment.save(); // pre-validate fills customerDueAt
+
+    await createLog(req, {
+      type: "shipment",
+      action: "Updated container ops",
+      ref: shipment._id.toString(),
+      meta: {
+        referenceNo: shipment.referenceNo,
+        fields: Object.keys(body),
+      },
+    });
+
+    return res.status(200).json({
+      message: "Booking details updated.",
+      shipment,
+    });
+  } catch (err) {
+    if (err?.name === "ValidationError") {
+      return res.status(400).json({ message: err.message });
+    }
+    console.error("Error updating ops:", err);
+    return res.status(500).json({
+      message: "Failed to update booking details",
+      error: err.message,
+    });
+  }
+}
+
+/**
+ * GET /shipments/:id/whatsapp  (admin)
+ * Returns { phone, text, url } — url opens WhatsApp with the message ready.
+ * Phone: customer's account phone, falling back to the shipper phone.
+ */
+async function getWhatsAppMessage(req, res) {
+  try {
+    const { id } = req.params;
+
+    const shipment = await Shipment.findOne({ _id: id, isDeleted: false })
+      .populate("customer", "fullname phone")
+      .lean();
+
+    if (!shipment) {
+      return res.status(404).json({ message: "Shipment not found" });
+    }
+
+    const rawPhone = shipment.customer?.phone || shipment.shipper?.phone || "";
+    const phone = normaliseWhatsAppPhone(rawPhone);
+
+    const text = buildCustomerWhatsAppText(shipment, {
+      customerName: shipment.customer?.fullname || shipment.shipper?.name,
+      signOff: "Jake – Ellcworth Express",
+    });
+
+    const encoded = encodeURIComponent(text);
+    const url = phone
+      ? `https://wa.me/${phone}?text=${encoded}`
+      : `https://wa.me/?text=${encoded}`;
+
+    return res.status(200).json({ phone, rawPhone, text, url });
+  } catch (err) {
+    console.error("Error building WhatsApp message:", err);
+    return res.status(500).json({
+      message: "Failed to build WhatsApp message",
+      error: err.message,
+    });
+  }
+}
+
 module.exports = {
   createShipment,
   getAllShipments,
@@ -2277,4 +2459,8 @@ module.exports = {
 
   // ✅ Repeat bookings
   cloneShipment,
+
+  // ✅ Container ops + WhatsApp
+  updateOps,
+  getWhatsAppMessage,
 };

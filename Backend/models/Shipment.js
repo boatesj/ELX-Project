@@ -1,6 +1,12 @@
 // Backend/models/Shipment.js
 const mongoose = require("mongoose");
 const Counter = require("./Counter");
+const {
+  DEADLINE_TYPES,
+  CUSTOMER_DEADLINE_TYPES,
+  DEFAULT_BUFFER_HOURS,
+  computeCustomerDueForType,
+} = require("../utils/bookingOps");
 
 // ------------------ SUBSCHEMAS ------------------
 
@@ -105,6 +111,38 @@ const QuoteSchema = new mongoose.Schema(
     acceptedByEmail: { type: String, trim: true },
   },
   { _id: false },
+);
+
+// ------------------ CONTAINER OPS SUBSCHEMAS ------------------
+// Deadlines from the booking agent (SI cut-off, VGM cut-off, etc.)
+const DeadlineSchema = new mongoose.Schema(
+  {
+    type: { type: String, enum: DEADLINE_TYPES, required: true },
+    location: { type: String, trim: true, default: "" },
+    at: { type: Date, required: true }, // agent's deadline
+    action: { type: String, trim: true, default: "" },
+
+    // When WE need it from the customer (auto: paperwork = at - buffer with
+    // weekend -> Fri 17:00; box return = at - 8h)
+    customerDueAt: { type: Date },
+    customerDueManual: { type: Boolean, default: false },
+
+    completedAt: { type: Date },
+  },
+  { _id: true }
+);
+
+const OpsSchema = new mongoose.Schema(
+  {
+    agentBookingRef: { type: String, trim: true, default: "" }, // e.g. S00125773
+    carrier: { type: String, trim: true, default: "" }, // e.g. Hapag Lloyd
+    boxOnly: { type: Boolean }, // true = box only, false = haulage, unset = unknown
+    requestedAt: { type: Date }, // when the empty box is delivered
+    blNumber: { type: String, trim: true, default: "" },
+    customerBufferHours: { type: Number, default: DEFAULT_BUFFER_HOURS, min: 0 },
+    deadlines: { type: [DeadlineSchema], default: [] },
+  },
+  { _id: false }
 );
 
 // ------------------ MAIN SCHEMA ------------------
@@ -368,6 +406,12 @@ const ShipmentSchema = new mongoose.Schema(
       index: true,
     },
 
+    // Container booking operations (agent ref, carrier, deadlines)
+    ops: {
+      type: OpsSchema,
+      default: undefined,
+    },
+
     // Logical deletion (for soft deletes)
     isDeleted: { type: Boolean, default: false },
   },
@@ -387,6 +431,24 @@ ShipmentSchema.index({
 });
 
 // ------------------ PRE-VALIDATE LOGIC ------------------
+// Fill in customer due dates for deadlines the customer must act on
+ShipmentSchema.pre("validate", function (next) {
+  const deadlines = this.ops?.deadlines;
+  if (Array.isArray(deadlines) && deadlines.length) {
+    const buffer = this.ops.customerBufferHours;
+    for (const dl of deadlines) {
+      if (!CUSTOMER_DEADLINE_TYPES.includes(dl.type)) {
+        dl.customerDueAt = undefined;
+        continue;
+      }
+      if (!dl.customerDueManual || !dl.customerDueAt) {
+        dl.customerDueAt = computeCustomerDueForType(dl.type, dl.at, buffer);
+      }
+    }
+  }
+  next();
+});
+
 // Generate a unique business reference number before validation if not provided
 ShipmentSchema.pre("validate", async function (next) {
   try {
