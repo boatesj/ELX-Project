@@ -237,7 +237,11 @@ function buildCustomerWhatsAppText(shipment, opts = {}) {
   }
 
   lines.push("");
-  lines.push("Any questions, call or text us.");
+  lines.push(
+    opts.contactPhone
+      ? `Any questions, call or text us on ${opts.contactPhone}.`
+      : "Any questions, call or text us.",
+  );
   lines.push(signOff);
 
   return lines.join("\n");

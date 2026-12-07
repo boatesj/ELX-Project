@@ -2414,7 +2414,8 @@ async function getWhatsAppMessage(req, res) {
 
     const text = buildCustomerWhatsAppText(shipment, {
       customerName: shipment.customer?.fullname || shipment.shipper?.name,
-      signOff: "Jake – Ellcworth Express",
+      signOff: "Ellcworth Express Ltd",
+      contactPhone: "07776 234234",
     });
 
     const encoded = encodeURIComponent(text);
