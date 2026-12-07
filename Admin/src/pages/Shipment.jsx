@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { authRequest } from "../requestMethods";
 import DuplicateBookingPanel from "../components/DuplicateBookingPanel";
+import BookingOpsPanel from "../components/BookingOpsPanel";
 
 const STATUS_OPTIONS = [
   "request_received",
@@ -1241,6 +1242,11 @@ const Shipment = () => {
         <p className="text-xs text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded-md">
           {errorMsg}
         </p>
+      ) : null}
+
+      {/* Carrier booking, agent deadlines, WhatsApp (containers) */}
+      {shipment.mode === "Container" ? (
+        <BookingOpsPanel key={shipment._id} shipment={shipment} />
       ) : null}
 
       {/* Desktop layout: 2 columns | Mobile: accordions */}
