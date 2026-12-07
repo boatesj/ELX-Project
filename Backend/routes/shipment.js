@@ -26,6 +26,9 @@ const {
 
   // ✅ Booking confirmation
   sendBookingConfirmationEmail,
+
+  // ✅ Repeat bookings
+  cloneShipment,
 } = require("../controllers/shipment");
 
 const { requireAuth, requireRole } = require("../middleware/auth");
@@ -37,7 +40,10 @@ const publicQuoteLimiter = rateLimit({
   max: 5,
   standardHeaders: true,
   legacyHeaders: false,
-  message: { ok: false, message: "Too many quote requests — please try again in 10 minutes." },
+  message: {
+    ok: false,
+    message: "Too many quote requests — please try again in 10 minutes.",
+  },
 });
 const { handleValidation } = require("../middleware/validate");
 const uploadShipmentDocument = require("../middleware/uploadShipmentDocument");
@@ -258,6 +264,21 @@ router.post(
 );
 
 /**
+ * ✅ NEW
+ * @route   POST /shipments/:id/clone
+ * @desc    Create a repeat booking from an existing shipment (admin only)
+ * @access  Admin
+ */
+router.post(
+  "/:id/clone",
+  requireAuth,
+  requireRole("admin"),
+  validateObjectIdParam("id"),
+  handleValidation,
+  cloneShipment,
+);
+
+/**
  * @route   PUT /shipments/:id
  * @desc    Update shipment
  * @access  Auth (controller enforces access; route validates id)
@@ -345,7 +366,8 @@ router.patch(
 async function downloadQuotePdf(req, res) {
   try {
     const shipment = await Shipment.findById(req.params.id).lean();
-    if (!shipment) return res.status(404).json({ ok: false, message: "Shipment not found" });
+    if (!shipment)
+      return res.status(404).json({ ok: false, message: "Shipment not found" });
     let settings = await Setting.findOne().lean();
     if (!settings) settings = {};
     const pdfBuffer = await generateQuotePdf(shipment, settings);
@@ -358,7 +380,13 @@ async function downloadQuotePdf(req, res) {
     return res.end(pdfBuffer);
   } catch (err) {
     console.error("PDF generation error:", err);
-    return res.status(500).json({ ok: false, message: "Failed to generate PDF", error: err.message });
+    return res
+      .status(500)
+      .json({
+        ok: false,
+        message: "Failed to generate PDF",
+        error: err.message,
+      });
   }
 }
 

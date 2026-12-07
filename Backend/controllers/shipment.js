@@ -10,6 +10,7 @@ const cloudinary = require("../config/cloudinary");
 // ✅ Mail dispatcher (local util abstraction)
 // Controllers should not depend on BackgroundServices folder structure.
 const { dispatchMail } = require("../utils/dispatchMail");
+const { createLog } = require("../utils/createLog");
 
 // ---------------- BRAND + COPY (Corporate Standards) ----------------
 //
@@ -810,40 +811,52 @@ async function createPublicLeadShipment(req, res) {
     try {
       const sectorMap = {
         container: "commercial_vendors",
-        roro:      "vehicle_exporters",
-        air:       "secure_print",
+        roro: "vehicle_exporters",
+        air: "secure_print",
         documents: "secure_print",
-        parcels:   "commercial_vendors",
-        pallets:   "commercial_vendors",
+        parcels: "commercial_vendors",
+        pallets: "commercial_vendors",
       };
-      const modeRaw = String(payload?.mode || payload?.meta?.serviceTab || "").toLowerCase();
+      const modeRaw = String(
+        payload?.mode || payload?.meta?.serviceTab || "",
+      ).toLowerCase();
       const sector = sectorMap[modeRaw] || "commercial_vendors";
       const existingProspect = requestorEmail
         ? await Prospect.findOne({ email: requestorEmail })
         : null;
       if (!existingProspect && (requestorName || requestorEmail)) {
         await Prospect.create({
-          name:           requestorName || requestorEmail || "Quote enquiry",
-          email:          requestorEmail || "",
-          phone:          requestorPhone || "",
-          company:        "",
+          name: requestorName || requestorEmail || "Quote enquiry",
+          email: requestorEmail || "",
+          phone: requestorPhone || "",
+          company: "",
           sector,
-          channel:        "email",
-          stage:          "responded",
-          playbookDay:    0,
+          channel: "email",
+          stage: "responded",
+          playbookDay: 0,
           nextActionDate: new Date(Date.now() + 24 * 60 * 60 * 1000),
           nextActionNote: `Quote submitted via website — follow up with rate. Shipment ref: ${shipment.referenceNo || "pending"}`,
-          notes: [{
-            text: `Auto-created from quote form. Mode: ${payload?.mode || "unknown"}. Ref: ${shipment.referenceNo || "pending"}.`,
-            createdAt: new Date(),
-          }],
+          notes: [
+            {
+              text: `Auto-created from quote form. Mode: ${payload?.mode || "unknown"}. Ref: ${shipment.referenceNo || "pending"}.`,
+              createdAt: new Date(),
+            },
+          ],
         });
-        console.log("\u2705 prospect auto-created from quote form:", requestorEmail);
+        console.log(
+          "\u2705 prospect auto-created from quote form:",
+          requestorEmail,
+        );
       } else {
-        console.log("\u23ed prospect skipped — already exists or no contact info");
+        console.log(
+          "\u23ed prospect skipped — already exists or no contact info",
+        );
       }
     } catch (prospectErr) {
-      console.error("\u26a0\ufe0f prospect auto-create failed (non-fatal):", prospectErr.message);
+      console.error(
+        "\u26a0\ufe0f prospect auto-create failed (non-fatal):",
+        prospectErr.message,
+      );
     }
 
     // Notify admin of new quote request — non-fatal, never blocks the response
@@ -1048,14 +1061,14 @@ async function updateShipment(req, res) {
     // Fire status-change email — non-blocking
     if (updates.status && updates.status !== prevStatus) {
       const STATUS_LABELS = {
-        booked:           "Booking Confirmed",
-        at_origin_yard:   "Cargo Received at Origin Yard",
-        loaded:           "Cargo Loaded",
-        sailed:           "Vessel Sailed",
-        arrived:          "Shipment Arrived at Destination",
-        cleared:          "Customs Cleared",
-        delivered:        "Shipment Delivered",
-        cancelled:        "Shipment Cancelled",
+        booked: "Booking Confirmed",
+        at_origin_yard: "Cargo Received at Origin Yard",
+        loaded: "Cargo Loaded",
+        sailed: "Vessel Sailed",
+        arrived: "Shipment Arrived at Destination",
+        cleared: "Customs Cleared",
+        delivered: "Shipment Delivered",
+        cancelled: "Shipment Cancelled",
       };
       const label = STATUS_LABELS[updates.status];
       const toEmail = shipment.shipper?.email;
@@ -1081,7 +1094,9 @@ Your shipment ${ref} has been updated: ${label}.
 Log in to your Ellcworth account to view full tracking details.
 
 Ellcworth Logistics`,
-        }).catch((err) => console.error("Shipment status email failed:", err.message));
+        }).catch((err) =>
+          console.error("Shipment status email failed:", err.message),
+        );
       }
     }
 
@@ -1932,7 +1947,10 @@ async function getDashboardStats(req, res) {
     const delivered = byStatus.delivered || 0;
     const cancelled = byStatus.cancelled || 0;
     const pending = (byStatus.pending || 0) + (byStatus.request_received || 0);
-    if (byStatus.request_received) { byStatus.pending = pending; delete byStatus.request_received; }
+    if (byStatus.request_received) {
+      byStatus.pending = pending;
+      delete byStatus.request_received;
+    }
 
     const active =
       totalShipments - delivered - cancelled - pending >= 0
@@ -2085,6 +2103,153 @@ async function respondToQuote(req, res) {
   }
 }
 
+// ---------------- REPEAT BOOKINGS (clone) ----------------
+
+const CLONE_CHANNELS = [
+  "admin_panel",
+  "phone",
+  "whatsapp",
+  "rebook_link",
+  "web_portal",
+  "api",
+];
+
+/**
+ * POST /shipments/:id/clone  (admin)
+ * Body (all optional):
+ *   shippingDate   ISO date string
+ *   channel        one of CLONE_CHANNELS (default "admin_panel")
+ *   containerSize  e.g. "20GP", "40HC" — override the previous size
+ *   customerNotes  string
+ *   internalNotes  string
+ */
+async function cloneShipment(req, res) {
+  try {
+    const { id } = req.params;
+    const body = req.body || {};
+
+    const source = await Shipment.findOne({
+      _id: id,
+      isDeleted: { $ne: true },
+    }).lean();
+
+    if (!source) {
+      return res.status(404).json({ message: "Shipment not found" });
+    }
+
+    if (!source.customer) {
+      return res.status(400).json({
+        message:
+          "This shipment has no customer attached. Convert the lead to a customer before cloning.",
+      });
+    }
+
+    let shippingDate;
+    if (body.shippingDate) {
+      const d = new Date(body.shippingDate);
+      if (Number.isNaN(d.getTime())) {
+        return res.status(400).json({ message: "Invalid shippingDate" });
+      }
+      shippingDate = d;
+    }
+
+    const channel = CLONE_CHANNELS.includes(body.channel)
+      ? body.channel
+      : "admin_panel";
+
+    // Copy cargo, but drop anything unique to the previous physical shipment
+    const cargo = JSON.parse(JSON.stringify(source.cargo || {}));
+    if (cargo.container) {
+      delete cargo.container.containerNo;
+      delete cargo.container.sealNo;
+      if (typeof body.containerSize === "string" && body.containerSize.trim()) {
+        cargo.container.size = body.containerSize.trim();
+      }
+    } else if (
+      typeof body.containerSize === "string" &&
+      body.containerSize.trim()
+    ) {
+      cargo.container = { size: body.containerSize.trim() };
+    }
+    if (cargo.vehicle) {
+      delete cargo.vehicle.vin;
+      delete cargo.vehicle.registrationNo;
+    }
+
+    const userId = requireUserId(req);
+
+    const payload = {
+      // Ownership + provenance
+      customer: source.customer,
+      createdBy: userId || undefined,
+      clonedFrom: source._id,
+      channel,
+      status: "booked",
+      isDeleted: false,
+
+      // Classification
+      serviceType: source.serviceType,
+      cargoType: source.cargoType,
+      services: source.services,
+      shipmentType: source.shipmentType,
+      serviceLevel: source.serviceLevel,
+      mode: source.mode,
+      incoterm: source.incoterm,
+
+      // Parties + routing
+      shipper: source.shipper,
+      consignee: source.consignee,
+      notify: source.notify,
+      originAddress: source.originAddress,
+      destinationAddress: source.destinationAddress,
+      ports: source.ports,
+      cargo,
+
+      // New for this booking
+      shippingDate,
+      customerNotes:
+        typeof body.customerNotes === "string" ? body.customerNotes : undefined,
+      internalNotes:
+        typeof body.internalNotes === "string" ? body.internalNotes : undefined,
+
+      trackingEvents: [
+        {
+          status: "booked",
+          event: `Repeat booking created from ${source.referenceNo}`,
+          meta: { clonedFrom: String(source._id), channel },
+        },
+      ],
+      // referenceNo, quote, charges, documents, paymentStatus, vessel, eta,
+      // notifications and meta are deliberately NOT copied: they start fresh.
+    };
+
+    const shipment = await Shipment.create(payload);
+
+    await createLog(req, {
+      type: "shipment",
+      action: "Cloned shipment (repeat booking)",
+      ref: shipment._id.toString(),
+      meta: {
+        referenceNo: shipment.referenceNo,
+        clonedFrom: String(source._id),
+        clonedFromRef: source.referenceNo,
+        channel,
+      },
+    });
+
+    return res.status(201).json({
+      message: `Repeat booking ${shipment.referenceNo} created from ${source.referenceNo}.`,
+      shipment,
+    });
+  } catch (err) {
+    console.error("Error cloning shipment:", err);
+    return res.status(500).json({
+      message: "Failed to clone shipment",
+      error: err.message,
+    });
+  }
+}
+
 module.exports = {
   createShipment,
   getAllShipments,
@@ -2109,4 +2274,7 @@ module.exports = {
 
   // ✅ NEW (PUBLIC)
   createPublicLeadShipment,
+
+  // ✅ Repeat bookings
+  cloneShipment,
 };
