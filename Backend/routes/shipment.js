@@ -29,6 +29,10 @@ const {
 
   // ✅ Repeat bookings
   cloneShipment,
+
+  // ✅ Container ops + WhatsApp
+  updateOps,
+  getWhatsAppMessage,
 } = require("../controllers/shipment");
 
 const { requireAuth, requireRole } = require("../middleware/auth");
@@ -276,6 +280,36 @@ router.post(
   validateObjectIdParam("id"),
   handleValidation,
   cloneShipment,
+);
+
+/**
+ * ✅ NEW
+ * @route   PATCH /shipments/:id/ops
+ * @desc    Update container ops: agent ref, carrier, box/haulage, BL, deadlines (admin only)
+ * @access  Admin
+ */
+router.patch(
+  "/:id/ops",
+  requireAuth,
+  requireRole("admin"),
+  validateObjectIdParam("id"),
+  handleValidation,
+  updateOps,
+);
+
+/**
+ * ✅ NEW
+ * @route   GET /shipments/:id/whatsapp
+ * @desc    Build the customer WhatsApp message + wa.me link (admin only)
+ * @access  Admin
+ */
+router.get(
+  "/:id/whatsapp",
+  requireAuth,
+  requireRole("admin"),
+  validateObjectIdParam("id"),
+  handleValidation,
+  getWhatsAppMessage,
 );
 
 /**
