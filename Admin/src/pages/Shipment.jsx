@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { authRequest } from "../requestMethods";
+import DuplicateBookingPanel from "../components/DuplicateBookingPanel";
 
 const STATUS_OPTIONS = [
   "request_received",
@@ -1217,6 +1218,8 @@ const Shipment = () => {
           >
             {formatStatusLabel(form.status)}
           </span>
+
+          <DuplicateBookingPanel key={shipment._id} shipment={shipment} />
 
           <div className="text-[11px] text-gray-500 sm:text-right">
             {shipment.createdAt ? (
