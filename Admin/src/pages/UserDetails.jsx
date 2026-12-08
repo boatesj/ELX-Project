@@ -172,6 +172,12 @@ const UserDetails = () => {
               {statusLabel}
             </span>
 
+            <Link to={`/newshipment?customer=${userId}`}>
+              <button className="bg-[#FFA500] text-[#1A2930] px-4 py-2 rounded-md hover:bg-[#1A2930] hover:text-white transition text-xs font-semibold w-full sm:w-auto">
+                + New booking
+              </button>
+            </Link>
+
             <Link to={`/users/${userId}/edit`}>
               <button className="bg-[#1A2930] text-white px-4 py-2 rounded-md hover:bg-[#FFA500] hover:text-black transition text-xs font-semibold w-full sm:w-auto">
                 Edit Customer

@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { authRequest } from "../requestMethods";
+import CustomerPicker from "../components/CustomerPicker";
 
 const SERVICE_TYPE_OPTIONS = [
   { value: "sea_freight", label: "Sea freight" },
@@ -50,6 +51,11 @@ const Section = ({ title, subtitle, open, onToggle, children }) => {
 
 const NewShipment = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const initialCustomerId = searchParams.get("customer");
+
+  // Who this shipment belongs to (falls back to the house account if none)
+  const [customer, setCustomer] = useState(null);
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -96,6 +102,22 @@ const NewShipment = () => {
       }
       return { ...prev, [field]: value };
     });
+  };
+
+  // Selecting a customer pre-fills empty shipper fields from their record
+  const handleCustomerChange = (c) => {
+    setCustomer(c);
+    if (!c) return;
+    const address = [c.address, c.city, c.postcode, c.country]
+      .map((v) => (typeof v === "string" ? v.trim() : ""))
+      .filter(Boolean)
+      .join(", ");
+    setForm((prev) => ({
+      ...prev,
+      shipperName: prev.shipperName || c.fullname || "",
+      shipperEmail: prev.shipperEmail || c.email || "",
+      shipperAddress: prev.shipperAddress || address,
+    }));
   };
 
   const currentModeOptions = useMemo(
@@ -161,7 +183,7 @@ const NewShipment = () => {
 
       const payload = {
         // Core identity
-        customer: HOUSE_CUSTOMER_ID,
+        customer: customer?._id || HOUSE_CUSTOMER_ID,
         referenceNo, // backend will normalise prefix
 
         // New model fields – defaults for now
@@ -176,7 +198,7 @@ const NewShipment = () => {
           name: form.shipperName,
           email: form.shipperEmail,
           address: form.shipperAddress?.trim() || "Address to be confirmed",
-          phone: "", // can extend later
+          phone: customer?.phone || "",
         },
         consignee: {
           name: form.consigneeName,
@@ -452,6 +474,23 @@ const NewShipment = () => {
               onToggle={() => setOpenParties((v) => !v)}
             >
               <div className="space-y-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-gray-700">
+                    Customer account
+                  </label>
+                  <CustomerPicker
+                    value={customer}
+                    onChange={handleCustomerChange}
+                    initialId={initialCustomerId}
+                  />
+                  {!customer ? (
+                    <p className="text-[10px] text-amber-700">
+                      No customer chosen – this will be filed under the
+                      Ellcworth house account.
+                    </p>
+                  ) : null}
+                </div>
+
                 <div className="flex flex-col gap-1">
                   <label className="text-xs font-medium text-gray-700">
                     Shipper name
