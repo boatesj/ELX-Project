@@ -70,7 +70,7 @@ const Shipments = () => {
   // ✅ Controlled pagination
   const [paginationModel, setPaginationModel] = useState({
     page: 0,
-    pageSize: 5,
+    pageSize: 25,
   });
 
   const redirectToLogin = useCallback(
@@ -112,17 +112,65 @@ const Shipments = () => {
 
   const columns = useMemo(
     () => [
-      { field: "referenceNo", headerName: "Reference", width: 190 },
-      { field: "shipper", headerName: "Shipper", width: 220 },
-      { field: "consignee", headerName: "Consignee", width: 220 },
-      { field: "from", headerName: "From", width: 160 },
-      { field: "destination", headerName: "Destination", width: 170 },
-      { field: "mode", headerName: "Mode", width: 110 },
-      { field: "weight", headerName: "Weight", width: 120 },
+      {
+        field: "referenceNo",
+        headerName: "Reference",
+        width: 175,
+        renderCell: (params) => {
+          const size = params.row.raw?.cargo?.container?.size;
+          return (
+            <div className="flex flex-col justify-center h-full leading-tight min-w-0">
+              <span className="font-semibold truncate">{params.value}</span>
+              <span className="text-[11px] text-gray-500 truncate">
+                {[params.row.mode, size].filter(Boolean).join(" · ")}
+              </span>
+            </div>
+          );
+        },
+      },
+      {
+        field: "parties",
+        headerName: "Shipper → Consignee",
+        flex: 1.3,
+        minWidth: 200,
+        valueGetter: (value, row) => row.shipper || "",
+        renderCell: (params) => (
+          <div className="flex flex-col justify-center h-full leading-tight min-w-0">
+            <span className="font-semibold truncate">
+              {params.row.shipper || "—"}
+            </span>
+            <span className="text-[11px] text-gray-500 truncate">
+              → {params.row.consignee || "—"}
+            </span>
+          </div>
+        ),
+      },
+      {
+        field: "route",
+        headerName: "Route · Sailing",
+        flex: 1,
+        minWidth: 160,
+        valueGetter: (value, row) =>
+          [row.from, row.destination].filter(Boolean).join(" → "),
+        renderCell: (params) => (
+          <div className="flex flex-col justify-center h-full leading-tight min-w-0">
+            <span className="truncate">{params.value || "—"}</span>
+            <span className="text-[11px] text-gray-500 truncate">
+              {params.row.sailing
+                ? new Date(params.row.sailing).toLocaleDateString("en-GB", {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                  })
+                : "No sailing date"}
+            </span>
+          </div>
+        ),
+      },
       {
         field: "docsCount",
         headerName: "Docs",
-        width: 90,
+        width: 70,
         sortable: true,
         renderCell: (params) => {
           const n = Number(params.value || 0);
@@ -148,7 +196,7 @@ const Shipments = () => {
       {
         field: "status",
         headerName: "Status",
-        width: 190,
+        width: 150,
         renderCell: (params) => (
           <div className="flex items-center h-full">
             <span
@@ -164,7 +212,7 @@ const Shipments = () => {
       {
         field: "actions",
         headerName: "Actions",
-        width: 360,
+        width: 200,
         sortable: false,
         filterable: false,
         renderCell: (params) => {
@@ -207,29 +255,30 @@ const Shipments = () => {
                   type="button"
                   className="
                     flex items-center gap-2
-                    px-3 py-1 rounded-md font-semibold text-xs
+                    px-3 py-2 rounded-md font-semibold text-xs
                     bg-[#1A2930] text-white
                     hover:bg-[#0f1a1f] transition
                   "
                   title="Add / view documents"
+                  aria-label="Documents"
                 >
                   <FaFileAlt />
-                  Docs
                 </button>
               </Link>
 
               <button
                 type="button"
                 onClick={() => handleDelete(id)}
+                title="Delete shipment"
+                aria-label="Delete shipment"
                 className="
                   flex items-center gap-2
-                  px-3 py-1 rounded-md font-semibold text-xs
+                  px-3 py-2 rounded-md font-semibold text-xs
                   bg-[#E53935] text-white
                   hover:bg-[#c62828] transition
                 "
               >
                 <FaTrash className="text-white" />
-                Delete
               </button>
             </div>
           );
@@ -269,6 +318,7 @@ const Shipments = () => {
           destination: s.ports?.destinationPort || "",
           mode: s.mode || "",
           weight: s.cargo?.weight || "",
+          sailing: s.shippingDate || null,
           status: s.status || "pending",
           docsCount: Array.isArray(s.documents) ? s.documents.length : 0,
           raw: s,
@@ -477,7 +527,9 @@ const Shipments = () => {
           loading={loading}
           disableRowSelectionOnClick
           pagination
-          pageSizeOptions={[5, 10, 25]}
+          pageSizeOptions={[10, 25, 50, 100]}
+          rowHeight={60}
+          onRowDoubleClick={(params) => navigate(`/shipments/${params.row._id}`)}
           paginationModel={paginationModel}
           onPaginationModelChange={setPaginationModel}
           autoHeight
