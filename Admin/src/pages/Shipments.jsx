@@ -1,5 +1,5 @@
 import { DataGrid } from "@mui/x-data-grid";
-import { FaTrash, FaFileAlt } from "react-icons/fa";
+import { FaTrash, FaFileAlt, FaEdit } from "react-icons/fa";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { authRequest } from "../requestMethods";
@@ -120,7 +120,9 @@ const Shipments = () => {
           const size = params.row.raw?.cargo?.container?.size;
           return (
             <div className="flex flex-col justify-center h-full leading-tight min-w-0">
-              <span className="font-semibold truncate">{params.value}</span>
+              <span className="font-semibold truncate" title={params.value}>
+                {params.value}
+              </span>
               <span className="text-[11px] text-gray-500 truncate">
                 {[params.row.mode, size].filter(Boolean).join(" · ")}
               </span>
@@ -132,7 +134,7 @@ const Shipments = () => {
         field: "parties",
         headerName: "Shipper → Consignee",
         flex: 1.3,
-        minWidth: 200,
+        minWidth: 190,
         valueGetter: (value, row) => row.shipper || "",
         renderCell: (params) => (
           <div className="flex flex-col justify-center h-full leading-tight min-w-0">
@@ -149,7 +151,7 @@ const Shipments = () => {
         field: "route",
         headerName: "Route · Sailing",
         flex: 1,
-        minWidth: 160,
+        minWidth: 150,
         valueGetter: (value, row) =>
           [row.from, row.destination].filter(Boolean).join(" → "),
         renderCell: (params) => (
@@ -168,39 +170,13 @@ const Shipments = () => {
         ),
       },
       {
-        field: "docsCount",
-        headerName: "Docs",
-        width: 70,
-        sortable: true,
-        renderCell: (params) => {
-          const n = Number(params.value || 0);
-          const has = n > 0;
-          return (
-            <div className="flex items-center h-full">
-              <span
-                className={`px-2 py-1 rounded-full text-xs font-semibold leading-tight border ${
-                  has
-                    ? "bg-[#1A2930]/10 text-[#1A2930] border-[#1A2930]/20"
-                    : "bg-gray-100 text-gray-600 border-gray-200"
-                }`}
-                title={
-                  has ? `${n} document(s) attached` : "No documents attached"
-                }
-              >
-                {n}
-              </span>
-            </div>
-          );
-        },
-      },
-      {
         field: "status",
         headerName: "Status",
         width: 150,
         renderCell: (params) => (
           <div className="flex items-center h-full">
             <span
-              className={`px-2 py-1 rounded-full text-xs font-semibold leading-tight ${getStatusClasses(
+              className={`px-2 py-1 rounded-full text-[11px] font-semibold leading-tight whitespace-normal ${getStatusClasses(
                 params.value,
               )}`}
             >
@@ -212,7 +188,7 @@ const Shipments = () => {
       {
         field: "actions",
         headerName: "Actions",
-        width: 200,
+        width: 232,
         sortable: false,
         filterable: false,
         renderCell: (params) => {
@@ -220,17 +196,20 @@ const Shipments = () => {
           const isRequestRow = REQUEST_STATUSES.has(params.row.status);
 
           return (
-            <div className="flex items-center h-full gap-2">
+            <div className="flex items-center h-full gap-1.5">
               <Link to={`${id}`}>
                 <button
                   type="button"
+                  title="Open / edit shipment"
+                  aria-label="Edit shipment"
                   className="
-                    px-3 py-1 rounded-md font-semibold text-xs
+                    edit-icon-btn flex items-center
+                    px-3 py-2 rounded-md font-semibold text-xs
                     bg-[#FFA500] text-black
                     hover:bg-[#e69300] transition
                   "
                 >
-                  Edit
+                  <FaEdit />
                 </button>
               </Link>
 
@@ -259,10 +238,17 @@ const Shipments = () => {
                     bg-[#1A2930] text-white
                     hover:bg-[#0f1a1f] transition
                   "
-                  title="Add / view documents"
+                  title={
+                    params.row.docsCount
+                      ? `${params.row.docsCount} document(s) attached`
+                      : "Add / view documents"
+                  }
                   aria-label="Documents"
                 >
                   <FaFileAlt />
+                  <span className="docs-count-badge">
+                    {params.row.docsCount || 0}
+                  </span>
                 </button>
               </Link>
 
