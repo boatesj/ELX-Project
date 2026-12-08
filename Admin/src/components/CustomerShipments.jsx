@@ -42,6 +42,23 @@ const cargoLabel = (s) => {
   return s.mode || "—";
 };
 
+const FLASH_CSS = `
+@keyframes elxActiveFlash {
+  0%, 100% { background-color: rgba(34, 197, 94, 0.06); }
+  50% { background-color: rgba(34, 197, 94, 0.24); }
+}
+.elx-active-row {
+  animation: elxActiveFlash 2s ease-in-out infinite;
+  box-shadow: inset 3px 0 0 #16a34a;
+}
+@media (prefers-reduced-motion: reduce) {
+  .elx-active-row { animation: none; background-color: rgba(34, 197, 94, 0.14); }
+}
+`;
+
+// Active = anything not yet delivered or cancelled
+const isActive = (s) => !PAST_STATUSES.includes(s.status);
+
 function ShipmentTable({ rows }) {
   if (!rows.length) {
     return <p className="text-[11px] text-gray-500 px-1 py-2">None.</p>;
@@ -63,12 +80,17 @@ function ShipmentTable({ rows }) {
           {rows.map((s) => (
             <tr
               key={s._id}
-              className="border-b border-gray-100 last:border-0 hover:bg-white"
+              className={`border-b border-gray-100 last:border-0 ${
+                isActive(s) ? "elx-active-row" : "hover:bg-white"
+              }`}
+              title={isActive(s) ? "Active – not yet delivered" : undefined}
             >
               <td className="py-2 pr-3 whitespace-nowrap">
                 <Link
                   to={`/shipments/${s._id}`}
-                  className="font-semibold text-[#1A2930] hover:text-[#FFA500] hover:underline"
+                  className={`font-semibold hover:text-[#FFA500] hover:underline ${
+                    isActive(s) ? "text-green-700" : "text-[#1A2930]"
+                  }`}
                 >
                   {s.referenceNo || "—"}
                 </Link>
@@ -151,6 +173,7 @@ function CustomerShipments({ customerId }) {
 
   return (
     <section className="rounded-xl border border-gray-200 bg-slate-50 p-3 sm:p-4">
+      <style>{FLASH_CSS}</style>
       <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
         <div>
           <h3 className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-500">
