@@ -2402,7 +2402,7 @@ async function getWhatsAppMessage(req, res) {
     const { id } = req.params;
 
     const shipment = await Shipment.findOne({ _id: id, isDeleted: false })
-      .populate("customer", "fullname phone")
+      .populate("customer", "fullname phone accountType")
       .lean();
 
     if (!shipment) {
@@ -2414,6 +2414,8 @@ async function getWhatsAppMessage(req, res) {
 
     const text = buildCustomerWhatsAppText(shipment, {
       customerName: shipment.customer?.fullname || shipment.shipper?.name,
+      // Businesses get their full name, individuals their first name
+      useFullName: shipment.customer?.accountType !== "Individual",
       signOff: "Ellcworth Express Ltd",
       contactPhone: "07776 234234",
     });
