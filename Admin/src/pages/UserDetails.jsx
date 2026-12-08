@@ -238,7 +238,7 @@ const UserDetails = () => {
             </div>
 
             {/* All shipments for this customer */}
-            <CustomerShipments customerId={userId} />
+            <CustomerShipments customerId={userId} customerName={user?.fullname} />
 
             {/* Details grid */}
             <div className="grid gap-4 md:grid-cols-2">

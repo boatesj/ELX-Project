@@ -133,11 +133,41 @@ function ShipmentTable({ rows }) {
  * All shipments for one customer, split into Current and Past.
  * Uses GET /shipments?customer=<id> (admin).
  */
-function CustomerShipments({ customerId }) {
+function CustomerShipments({ customerId, customerName }) {
   const [shipments, setShipments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [showPast, setShowPast] = useState(false);
+  const [pdfBusy, setPdfBusy] = useState(false);
+
+  const handleDownloadPdf = async () => {
+    setPdfBusy(true);
+    setError("");
+    try {
+      const res = await authRequest.get(`/users/${customerId}/shipments/pdf`, {
+        responseType: "blob",
+      });
+      const disposition = res.headers?.["content-disposition"] || "";
+      const match = disposition.match(/filename="([^"]+)"/);
+      const url = URL.createObjectURL(
+        new Blob([res.data], { type: "application/pdf" }),
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      const safeName = String(customerName || "customer")
+        .replace(/[^A-Za-z0-9]+/g, "-")
+        .replace(/^-|-$/g, "");
+      a.download = match ? match[1] : `ELX-Shipments-${safeName}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setError("Could not create the PDF. Please try again.");
+    } finally {
+      setPdfBusy(false);
+    }
+  };
 
   useEffect(() => {
     if (!customerId) return undefined;
@@ -185,12 +215,22 @@ function CustomerShipments({ customerId }) {
               : `${shipments.length} in total · ${current.length} current · ${past.length} past`}
           </p>
         </div>
-        <Link
-          to={`/newshipment?customer=${customerId}`}
-          className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[#FFA500] text-[#1A2930] hover:bg-[#1A2930] hover:text-white transition"
-        >
-          + New booking
-        </Link>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadPdf}
+            disabled={pdfBusy || loading}
+            className="px-3 py-1.5 text-xs font-semibold rounded-md border border-[#1A2930]/30 text-[#1A2930] hover:bg-[#1A2930] hover:text-white transition disabled:opacity-50"
+          >
+            {pdfBusy ? "Creating PDF…" : "Download PDF"}
+          </button>
+          <Link
+            to={`/newshipment?customer=${customerId}`}
+            className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[#FFA500] text-[#1A2930] hover:bg-[#1A2930] hover:text-white transition"
+          >
+            + New booking
+          </Link>
+        </div>
       </div>
 
       {error ? <p className="text-[11px] text-red-600">{error}</p> : null}
