@@ -38,4 +38,48 @@ router.patch("/:id/agreed-rate", requireAuth, requireAdmin, async (req, res) => 
   }
 });
 
+/**
+ * GET /users/:id/shipments/pdf  (admin)
+ * PDF of every shipment for this customer: active first, then delivered/cancelled.
+ */
+router.get("/:id/shipments/pdf", requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const mongoose = require("mongoose");
+    const User = require("../models/User");
+    const Shipment = require("../models/Shipment");
+    const Setting = require("../models/Setting");
+    const { generateCustomerShipmentsPdf } = require("../utils/generateCustomerShipmentsPdf");
+
+    const { id } = req.params;
+    if (!mongoose.isValidObjectId(id)) {
+      return res.status(400).json({ ok: false, message: "Invalid user id" });
+    }
+
+    const customer = await User.findById(id).select("-password").lean();
+    if (!customer) {
+      return res.status(404).json({ ok: false, message: "Customer not found" });
+    }
+
+    const shipments = await Shipment.find({ customer: id, isDeleted: { $ne: true } })
+      .select("referenceNo mode cargo.container.size ports status shippingDate createdAt ops.agentBookingRef")
+      .lean();
+    const settings = (await Setting.findOne().lean()) || {};
+
+    const pdf = await generateCustomerShipmentsPdf(customer, shipments, settings);
+    const safeName = String(customer.fullname || "customer")
+      .replace(/[^A-Za-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="ELX-Shipments-${safeName}.pdf"`,
+      "Content-Length": pdf.length,
+    });
+    return res.end(pdf);
+  } catch (err) {
+    console.error("Customer shipments PDF error:", err);
+    return res.status(500).json({ ok: false, message: "Failed to generate PDF", error: err.message });
+  }
+});
+
 module.exports = router;
