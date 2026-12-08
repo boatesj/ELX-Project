@@ -78,6 +78,8 @@ function BookingOpsPanel({ shipment }) {
   );
   const [saving, setSaving] = useState(false);
   const [waBusy, setWaBusy] = useState(false);
+  const [waPreview, setWaPreview] = useState(null); // { text, url, phone }
+  const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
@@ -190,20 +192,45 @@ function BookingOpsPanel({ shipment }) {
     setWaBusy(true);
     setError("");
     setMsg("");
+    setCopied(false);
+
+    // Open the tab now, while the click still counts as a user action,
+    // so the browser doesn't block it as a pop-up. Fill in the URL after.
+    const win = window.open("", "_blank");
+
     try {
       const res = await authRequest.get(`/shipments/${shipment._id}/whatsapp`);
-      const { url, phone } = res.data || {};
+      const { url, phone, text } = res.data || {};
       if (!url) throw new Error("No WhatsApp link returned.");
-      window.open(url, "_blank", "noopener,noreferrer");
+
+      setWaPreview({ url, phone, text });
+
+      if (win && !win.closed) {
+        win.opener = null;
+        win.location.href = url;
+      } else {
+        setMsg("Your browser blocked the new tab – use “Open in WhatsApp” below.");
+      }
       if (!phone) {
         setMsg("No phone number on file – pick the contact in WhatsApp.");
       }
     } catch (err) {
+      if (win && !win.closed) win.close();
       setError(
         err.response?.data?.message || err.message || "Could not open WhatsApp.",
       );
     } finally {
       setWaBusy(false);
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!waPreview?.text) return;
+    try {
+      await navigator.clipboard.writeText(waPreview.text);
+      setCopied(true);
+    } catch {
+      setError("Could not copy – select the text and copy it manually.");
     }
   };
 
@@ -410,6 +437,45 @@ function BookingOpsPanel({ shipment }) {
               </span>
             ) : null}
           </div>
+
+          {/* Message preview: always visible after generating */}
+          {waPreview ? (
+            <div className="rounded-md border border-[#25D366]/40 bg-[#25D366]/5 p-3 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-semibold text-[#1A2930]">
+                  Message for{" "}
+                  {waPreview.phone ? `+${waPreview.phone}` : "(no number on file)"}
+                </p>
+                <div className="flex gap-2">
+                  <a
+                    href={waPreview.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-1.5 text-[11px] font-semibold rounded-md bg-[#25D366] text-white hover:bg-[#1da851] transition"
+                  >
+                    Open in WhatsApp
+                  </a>
+                  <button
+                    type="button"
+                    onClick={handleCopy}
+                    className="px-3 py-1.5 text-[11px] font-semibold rounded-md border border-gray-300 text-gray-700 hover:bg-gray-100"
+                  >
+                    {copied ? "Copied ✓" : "Copy text"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWaPreview(null)}
+                    className="px-2 py-1.5 text-[11px] text-gray-500 hover:underline"
+                  >
+                    Close
+                  </button>
+                </div>
+              </div>
+              <pre className="whitespace-pre-wrap text-[11px] leading-relaxed text-gray-800 font-sans bg-white rounded border border-gray-200 p-2 max-h-72 overflow-auto">
+                {waPreview.text}
+              </pre>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

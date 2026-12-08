@@ -170,9 +170,9 @@ function buildCustomerWhatsAppText(shipment, opts = {}) {
   const find = (type) =>
     deadlines.find((d) => d && d.type === type && !d.completedAt);
 
+  const fullName = (opts.customerName || s.shipper?.name || "").trim();
   const name =
-    (opts.customerName || s.shipper?.name || "").trim().split(/\s+/)[0] ||
-    "there";
+    (opts.useFullName ? fullName : fullName.split(/\s+/)[0]) || "there";
   const signOff = opts.signOff || "Ellcworth Express";
 
   const size = s.cargo?.container?.size || "";
