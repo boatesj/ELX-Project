@@ -28,6 +28,57 @@ function signSetupToken(user) {
   });
 }
 
+// Short fingerprint of the current password hash ("none" if no password yet).
+// Put in set-password links so a link stops working once it has been used.
+function passwordFingerprint(hash) {
+  if (!hash) return "none";
+  return crypto.createHash("sha256").update(String(hash)).digest("hex").slice(0, 16);
+}
+
+/**
+ * Admin "Send login link": set-password token, valid 7 days, single use.
+ * user must be loaded with +password.
+ */
+function signLoginLinkToken(user, days = 7) {
+  const secret = jwtSecret();
+  if (!secret) throw new Error("JWT secret not configured");
+  return jwt.sign(
+    { id: user._id, purpose: "setup", pv: passwordFingerprint(user.password) },
+    secret,
+    { expiresIn: `${days}d` },
+  );
+}
+
+/**
+ * Check a set-password token. Only tokens made for setting a password are
+ * accepted (purpose "setup") — ordinary login tokens are rejected.
+ * Returns { user } or { error }.
+ */
+async function verifySetupToken(token) {
+  const secret = jwtSecret() || "";
+  if (!secret) throw new Error("JWT secret not configured");
+
+  let decoded;
+  try {
+    decoded = jwt.verify(token, secret);
+  } catch {
+    return { error: "This link is invalid or has expired. Ask Ellcworth Express for a new one." };
+  }
+  if (decoded?.purpose !== "setup") {
+    return { error: "This link is invalid. Ask Ellcworth Express for a new one." };
+  }
+
+  const user = await User.findById(decoded.id).select("+password");
+  if (!user || user.isDeleted) return { error: "Account not found." };
+
+  if (decoded.pv && decoded.pv !== passwordFingerprint(user.password)) {
+    return {
+      error: "This link has already been used. Log in with your password, or ask Ellcworth Express for a new link.",
+    };
+  }
+  return { user, decoded };
+}
+
 // Create a lightweight "req-like" object for logging when no auth middleware ran yet
 function makeAuthLogReq({ userId, role, ip, ua }) {
   return {
@@ -333,14 +384,10 @@ const requestPasswordReset = async (req, res) => {
 
 
 
-    const secret = jwtSecret() || "";
+    const { user, error } = await verifySetupToken(token);
+    if (error) return res.status(400).json({ valid: false, message: error });
 
-
-    if (!secret) throw new Error("JWT secret not configured");
-
-    const decoded = jwt.verify(token, secret);
-
-    return res.status(200).json({ valid: true, userId: decoded.id });
+    return res.status(200).json({ valid: true, userId: user._id });
   } catch (err) {
     return res
       .status(400)
@@ -362,16 +409,8 @@ const resetPassword = async (req, res) => {
       return res.status(400).json({ message: "Password is required" });
     }
 
-    const secret = jwtSecret() || "";
-
-
-    if (!secret) throw new Error("JWT secret not configured");
-
-    const decoded = jwt.verify(token, secret);
-
-    const user = await User.findById(decoded.id).select("+password");
-
-    if (!user) return res.status(404).json({ message: "User not found" });
+    const { user, error } = await verifySetupToken(token);
+    if (error) return res.status(400).json({ message: error });
 
     user.password = password;
     user.status = "active";
@@ -393,4 +432,6 @@ module.exports = {
   requestPasswordReset,
   resetPassword,
   signSetupToken,
+  signLoginLinkToken,
+  passwordFingerprint,
 };

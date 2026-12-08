@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate, useLocation, Link } from "react-router-dom";
 import CustomerShipments from "../components/CustomerShipments";
+import LoginLinkPanel from "../components/LoginLinkPanel";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 const USERS_API = `${API_BASE}/api/v1/users`; // v2
@@ -236,6 +237,9 @@ const UserDetails = () => {
                 </div>
               </div>
             </div>
+
+            {/* Online account: login status + Send login link */}
+            <LoginLinkPanel user={user} />
 
             {/* All shipments for this customer */}
             <CustomerShipments customerId={userId} customerName={user?.fullname} />
