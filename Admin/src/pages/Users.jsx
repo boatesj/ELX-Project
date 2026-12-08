@@ -234,10 +234,37 @@ const Users = () => {
         throw new Error(data?.message || "Failed to delete user");
       }
 
+      // Customer has shipments: backend asks for confirmation first
+      if (data?.warning) {
+        setArchiveWarning({ id, ...data });
+        return;
+      }
+
       setRows((prev) => prev.filter((row) => row.id !== id));
     } catch (err) {
       console.error(err);
       setDeleteError(err.message || "Something went wrong deleting the user.");
+    }
+  };
+
+  // Archive even though the customer has shipments ("Archive anyway")
+  const doArchive = async (id, force = false) => {
+    setDeleteError("");
+    try {
+      const token = localStorage.getItem("token");
+      const res = await fetch(`${USERS_API}/${id}${force ? "?force=true" : ""}`, {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        throw new Error(data?.message || "Failed to archive customer.");
+      }
+      setArchiveWarning(null);
+      setRows((prev) => prev.filter((row) => row.id !== id));
+    } catch (err) {
+      setArchiveWarning(null);
+      setDeleteError(err.message || "Something went wrong archiving the customer.");
     }
   };
 
@@ -259,30 +286,35 @@ const Users = () => {
 
   const columns = useMemo(
     () => [
-      { field: "name", headerName: "Full Name / Company", width: 250 },
-      { field: "email", headerName: "Email", width: 240 },
-      { field: "phone", headerName: "Phone", width: 160 },
-      { field: "type", headerName: "User Type", width: 130 },
-      { field: "accountType", headerName: "Account Type", width: 140 },
-      { field: "country", headerName: "Country", width: 150 },
-      { field: "city", headerName: "City", width: 150 },
-      { field: "postcode", headerName: "Postcode", width: 120 },
       {
-        field: "notes",
-        headerName: "Notes",
-        width: 220,
+        field: "name",
+        headerName: "Customer",
+        flex: 1.6,
+        minWidth: 220,
         renderCell: (params) => (
-          <span className="text-gray-600 text-xs">
-            {params.value?.length > 40
-              ? params.value.slice(0, 40) + "..."
-              : params.value || ""}
-          </span>
+          <div className="flex flex-col justify-center h-full leading-tight py-1 min-w-0">
+            <span className="font-semibold text-[#1A2930] truncate">
+              {params.value}
+            </span>
+            <span className="text-[11px] text-gray-500 truncate">
+              {params.row.email}
+            </span>
+          </div>
         ),
+      },
+      { field: "phone", headerName: "Phone", width: 150 },
+      {
+        field: "location",
+        headerName: "Location",
+        flex: 0.8,
+        minWidth: 130,
+        valueGetter: (value, row) =>
+          [row.city, row.country].filter(Boolean).join(", ") || "—",
       },
       {
         field: "status",
         headerName: "Status",
-        width: 150,
+        width: 120,
         renderCell: (params) => (
           <div className="flex items-center h-full">
             <span
@@ -295,11 +327,11 @@ const Users = () => {
           </div>
         ),
       },
-      { field: "registered", headerName: "Registered", width: 150 },
+      { field: "registered", headerName: "Registered", width: 115 },
       {
         field: "actions",
         headerName: "Actions",
-        width: 260,
+        width: 230,
         sortable: false,
         filterable: false,
         renderCell: (params) => {
@@ -526,12 +558,15 @@ const Users = () => {
         <DataGrid
           rows={rows}
           columns={columns}
-          checkboxSelection
           autoHeight
+          rowHeight={60}
           loading={loading}
-          pageSizeOptions={[5, 10]}
+          disableRowSelectionOnClick
+          onRowDoubleClick={(params) => handleView(params.row.id)}
+          pageSizeOptions={[10, 25, 50]}
           initialState={{
-            pagination: { paginationModel: { pageSize: 5, page: 0 } },
+            pagination: { paginationModel: { pageSize: 25, page: 0 } },
+            sorting: { sortModel: [{ field: "name", sort: "asc" }] },
           }}
         />
       </div>

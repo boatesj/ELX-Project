@@ -1,6 +1,7 @@
 // Admin/src/pages/UserDetails.jsx
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate, useLocation, Link } from "react-router-dom";
+import CustomerShipments from "../components/CustomerShipments";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
 const USERS_API = `${API_BASE}/api/v1/users`; // v2
@@ -235,6 +236,9 @@ const UserDetails = () => {
                 </div>
               </div>
             </div>
+
+            {/* All shipments for this customer */}
+            <CustomerShipments customerId={userId} />
 
             {/* Details grid */}
             <div className="grid gap-4 md:grid-cols-2">
