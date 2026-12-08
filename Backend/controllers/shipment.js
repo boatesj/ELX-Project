@@ -209,6 +209,27 @@ async function findAccessibleShipmentById(req, id, opts = {}) {
 }
 
 /**
+ * Helper: remove staff-only fields before a shipment goes to a customer.
+ * Works on lean objects (plain JS).
+ */
+function stripInternalForCustomer(shipment) {
+  if (!shipment || typeof shipment !== "object") return shipment;
+  const clean = { ...shipment };
+  delete clean.internalNotes;
+  delete clean.meta;
+  delete clean.createdBy;
+  if (clean.quote && typeof clean.quote === "object") {
+    clean.quote = { ...clean.quote };
+    delete clean.quote.internalNotes;
+  }
+  if (clean.ops && typeof clean.ops === "object") {
+    clean.ops = { ...clean.ops };
+    delete clean.ops.agentInvoice; // our costs, never the customer's business
+  }
+  return clean;
+}
+
+/**
  * Helper: restrict update fields for customers
  * Admin can update anything except protected internal fields.
  */
@@ -1004,7 +1025,9 @@ async function getOneShipment(req, res) {
     if (error === "Shipment not found")
       return res.status(404).json({ message: error });
 
-    return res.status(200).json(shipment);
+    return res
+      .status(200)
+      .json(isAdmin(req) ? shipment : stripInternalForCustomer(shipment));
   } catch (err) {
     console.error("Error fetching shipment:", err);
     return res.status(500).json({
@@ -1033,7 +1056,8 @@ async function getUserShipment(req, res) {
       .populate("customer", "fullname email country")
       .lean();
 
-    return res.status(200).json(shipments);
+    // Customers never see staff-only notes
+    return res.status(200).json(shipments.map(stripInternalForCustomer));
   } catch (err) {
     console.error("Error fetching user's shipments:", err);
     return res.status(500).json({
