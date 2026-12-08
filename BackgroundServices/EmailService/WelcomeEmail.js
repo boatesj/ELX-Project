@@ -40,8 +40,9 @@ const sendWelcomeMail = async () => {
       );
       if (!secret) throw new Error("JWT secret not configured");
 
-      const token = jwt.sign({ id: user._id }, secret, {
-        expiresIn: "24h",
+      // purpose "setup" is required by the backend's set-password check
+      const token = jwt.sign({ id: user._id, purpose: "setup" }, secret, {
+        expiresIn: "7d",
       });
 
       // Build secure reset link
