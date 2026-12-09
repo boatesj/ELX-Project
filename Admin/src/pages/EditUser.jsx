@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import PageShell from "../components/PageShell";
+import CustomerComplianceFields from "../components/CustomerComplianceFields";
+import { checkEori, checkTin } from "../utils/taxIds";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
@@ -8,7 +10,7 @@ const USERS_API = `${API_BASE_URL}/api/v1/users`;
 
 const STATUS_OPTIONS = ["pending", "active", "suspended"];
 const ROLE_OPTIONS = ["Shipper", "Consignee", "Both", "Admin"];
-const ACCOUNT_TYPES = ["Business", "Individual"];
+const ACCOUNT_TYPES = ["Business", "Institution", "Individual"];
 
 const EditUser = () => {
   const { id } = useParams();
@@ -27,6 +29,8 @@ const EditUser = () => {
     role: "Shipper",
     notes: "",
     status: "pending",
+    contactPerson: { name: "", position: "", email: "", phone: "" },
+    taxIds: { tin: "", eori: "" },
   });
 
   const [loading, setLoading] = useState(false);
@@ -89,6 +93,13 @@ const EditUser = () => {
         role: u.role || "Shipper",
         notes: u.notes || "",
         status: u.status || "pending",
+        contactPerson: {
+          name: u.contactPerson?.name || "",
+          position: u.contactPerson?.position || "",
+          email: u.contactPerson?.email || "",
+          phone: u.contactPerson?.phone || "",
+        },
+        taxIds: { tin: u.taxIds?.tin || "", eori: u.taxIds?.eori || "" },
       });
     } catch (err) {
       console.error(err);
@@ -111,10 +122,24 @@ const EditUser = () => {
     }));
   };
 
+  const setContact = (field, value) =>
+    setFormData((prev) => ({ ...prev, contactPerson: { ...prev.contactPerson, [field]: value } }));
+  const setTax = (field, value) =>
+    setFormData((prev) => ({ ...prev, taxIds: { ...prev.taxIds, [field]: value } }));
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setSaveError("");
     setSaveSuccess("");
+
+    const tin = checkTin(formData.taxIds.tin);
+    const eori = checkEori(formData.taxIds.eori);
+    if (!tin.ok || !eori.ok) {
+      setSaveError(
+        [!tin.ok && `TIN: ${tin.message}`, !eori.ok && `EORI: ${eori.message}`].filter(Boolean).join(" "),
+      );
+      return;
+    }
 
     try {
       const token = localStorage.getItem("token");
@@ -131,7 +156,10 @@ const EditUser = () => {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          ...formData,
+          taxIds: { tin: tin.value, eori: eori.value },
+        }),
       });
 
       if (res.status === 401) {
@@ -393,6 +421,15 @@ const EditUser = () => {
                 "
               />
             </div>
+
+            <CustomerComplianceFields
+              accountType={formData.accountType}
+              contactPerson={formData.contactPerson}
+              taxIds={formData.taxIds}
+              onContactChange={setContact}
+              onTaxChange={setTax}
+              theme="dark"
+            />
 
             <div>
               <label className="block text-xs font-semibold text-white/70 mb-1">

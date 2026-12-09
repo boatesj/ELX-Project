@@ -1,6 +1,13 @@
 import { useState } from "react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { getNames } from "country-list";
+import CustomerComplianceFields from "../components/CustomerComplianceFields";
+import { checkEori, checkTin } from "../utils/taxIds";
+
+const emptyCustoms = () => ({
+  contactPerson: { name: "", position: "", email: "", phone: "" },
+  taxIds: { tin: "", eori: "" },
+});
 
 const COUNTRY_OPTIONS = getNames().sort();
 
@@ -65,6 +72,7 @@ const NewUser = () => {
     address: "",
     userType: "",
     notes: "",
+    ...emptyCustoms(),
   });
 
   const [errors, setErrors] = useState({});
@@ -99,6 +107,7 @@ const NewUser = () => {
       address: "",
       userType: "",
       notes: "",
+      ...emptyCustoms(),
     });
   };
 
@@ -110,8 +119,24 @@ const NewUser = () => {
     setSubmitError("");
   };
 
+  const setContact = (field, value) => {
+    setFormData((prev) => ({ ...prev, contactPerson: { ...prev.contactPerson, [field]: value } }));
+    setSubmitError("");
+  };
+  const setTax = (field, value) => {
+    setFormData((prev) => ({ ...prev, taxIds: { ...prev.taxIds, [field]: value } }));
+    setSubmitError("");
+  };
+
   const validate = () => {
     const newErrors = {};
+
+    if (!isStaff) {
+      const tin = checkTin(formData.taxIds.tin);
+      const eori = checkEori(formData.taxIds.eori);
+      if (!tin.ok) newErrors.tin = `TIN: ${tin.message}`;
+      if (!eori.ok) newErrors.eori = `EORI: ${eori.message}`;
+    }
 
     if (!formData.fullName.trim()) {
       newErrors.fullName = "Full name is required.";
@@ -154,6 +179,9 @@ const NewUser = () => {
       if (newErrors.country || newErrors.city || newErrors.postcode || newErrors.address)
         setOpenAddress(true);
       if (newErrors.userType) setOpenRole(true);
+      if (newErrors.tin || newErrors.eori) {
+        setSubmitError([newErrors.tin, newErrors.eori].filter(Boolean).join(" "));
+      }
     }
 
     return Object.keys(newErrors).length === 0;
@@ -188,6 +216,11 @@ const NewUser = () => {
           role: formData.userType,
           notes: formData.notes,
           status: "pending",
+          contactPerson: formData.accountType === "Individual" ? undefined : formData.contactPerson,
+          taxIds: {
+            tin: checkTin(formData.taxIds.tin).value,
+            eori: checkEori(formData.taxIds.eori).value,
+          },
         };
 
     try {
@@ -232,6 +265,7 @@ const NewUser = () => {
         address: "",
         userType: "",
         notes: "",
+        ...emptyCustoms(),
       });
 
       setTimeout(() => {
@@ -322,6 +356,7 @@ const NewUser = () => {
                     }`}
                   >
                     <option value="Business">Business</option>
+                    <option value="Institution">Institution (university, school, agency)</option>
                     <option value="Individual">Individual</option>
                   </select>
                   {errors.accountType && (
@@ -332,7 +367,13 @@ const NewUser = () => {
 
               <div className={`grid grid-cols-1 md:grid-cols-2 gap-4`}>
                 <FormInput
-                  label={!isStaff && formData.accountType === "Business" ? "Company Name / Contact" : "Full Name"}
+                  label={
+                    isStaff || formData.accountType === "Individual"
+                      ? "Full Name"
+                      : formData.accountType === "Institution"
+                        ? "Institution Name"
+                        : "Company Name"
+                  }
                   name="fullName"
                   placeholder={!isStaff && formData.accountType === "Business" ? "OceanGate Logistics Ltd" : "Kofi Mensah"}
                   value={formData.fullName}
@@ -360,6 +401,18 @@ const NewUser = () => {
                 )}
               </div>
             </Section>
+
+            {/* Contact person + customs IDs — customers only */}
+            {!isStaff && (
+              <CustomerComplianceFields
+                accountType={formData.accountType}
+                contactPerson={formData.contactPerson}
+                taxIds={formData.taxIds}
+                onContactChange={setContact}
+                onTaxChange={setTax}
+                theme="light"
+              />
+            )}
 
             {/* Address Section — customers only */}
             {!isStaff && (
