@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, use } from "react";
+import { useEffect, useMemo, useState, use } from "react";
 import { FaLock, FaEye, FaEyeSlash, FaCheckCircle } from "react-icons/fa";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -16,6 +16,37 @@ export default function ResetPasswordPage({ params }: { params: Promise<{ token:
   const [status, setStatus] = useState({ loading: false, success: "", error: "" });
 
   const hasToken = useMemo(() => Boolean(token && token.trim()), [token]);
+
+  // Ask the server whether the link is still usable as soon as the page opens,
+  // so a used or expired link is caught before the customer types a password.
+  const [linkCheck, setLinkCheck] = useState<{ state: "checking" | "ok" | "bad"; message: string }>({
+    state: "checking",
+    message: "",
+  });
+
+  useEffect(() => {
+    if (!hasToken) return;
+    const ac = new AbortController();
+    (async () => {
+      try {
+        const resp = await fetch(`${API_BASE_URL}/auth/reset-password/${encodeURIComponent(token)}`, {
+          signal: ac.signal,
+        });
+        const data = await resp.json().catch(() => null);
+        if (resp.ok && data?.valid) setLinkCheck({ state: "ok", message: "" });
+        else
+          setLinkCheck({
+            state: "bad",
+            message: data?.message || "This link is invalid or has expired. Ask Ellcworth Express for a new one.",
+          });
+      } catch (err: unknown) {
+        if ((err as Error)?.name === "AbortError") return;
+        // Network trouble: let them try; the server checks again on submit
+        setLinkCheck({ state: "ok", message: "" });
+      }
+    })();
+    return () => ac.abort();
+  }, [hasToken, token]);
 
   const onChange = (key: string) => (e: React.ChangeEvent<HTMLInputElement>) => {
     setForm((prev) => ({ ...prev, [key]: e.target.value }));
@@ -64,6 +95,30 @@ export default function ResetPasswordPage({ params }: { params: Promise<{ token:
           {!hasToken ? (
             <div className="rounded-md border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-700">
               This reset link is invalid. Please request a fresh activation email.
+            </div>
+          ) : linkCheck.state === "checking" ? (
+            <div className="rounded-md border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-600 text-center">
+              Checking your link…
+            </div>
+          ) : linkCheck.state === "bad" ? (
+            <div className="space-y-4">
+              <div className="rounded-md border border-red-500/25 bg-red-500/10 px-4 py-3 text-sm text-red-700">
+                {linkCheck.message}
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2 justify-center">
+                <Link
+                  href="/login"
+                  className="inline-flex justify-center rounded-md bg-[#1A2930] px-4 py-2 text-sm font-semibold text-white hover:bg-[#FFA500] hover:text-[#1A2930] transition"
+                >
+                  Go to login
+                </Link>
+                <a
+                  href="https://wa.me/447776234234"
+                  className="inline-flex justify-center rounded-md border border-[#1A2930]/30 px-4 py-2 text-sm font-semibold text-[#1A2930] hover:bg-gray-50 transition"
+                >
+                  Ask us for a new link
+                </a>
+              </div>
             </div>
           ) : (
             <form onSubmit={onSubmit}>
