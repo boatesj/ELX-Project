@@ -3,6 +3,7 @@ import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { authRequest } from "../requestMethods";
 import DuplicateBookingPanel from "../components/DuplicateBookingPanel";
 import BookingOpsPanel from "../components/BookingOpsPanel";
+import ShipmentProgressPanel from "../components/ShipmentProgressPanel";
 
 const STATUS_OPTIONS = [
   "request_received",
@@ -1243,6 +1244,15 @@ const Shipment = () => {
           {errorMsg}
         </p>
       ) : null}
+
+      {/* Click-to-update progress (same stages as the customer's tracker) */}
+      <ShipmentProgressPanel
+        shipment={shipment}
+        onUpdated={(updated) => {
+          setShipment((prev) => ({ ...(prev || {}), ...updated }));
+          if (updated?.status) setForm((f) => ({ ...f, status: updated.status }));
+        }}
+      />
 
       {/* Carrier booking, agent deadlines, WhatsApp (containers) */}
       {shipment.mode === "Container" ? (
