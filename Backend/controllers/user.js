@@ -10,6 +10,38 @@ const normalizeEmail = (email) =>
 /**
  * CREATE USER (Admin creates a CRM record)
  */
+/**
+ * Tidy contactPerson + taxIds from a request body and check the ID formats.
+ * Returns { fields, error, warnings } – fields only holds what was sent.
+ */
+function cleanCustomsFields(body = {}) {
+  const { checkTin, checkEori } = require("../utils/taxIds");
+  const fields = {};
+  const warnings = [];
+
+  if (body.contactPerson && typeof body.contactPerson === "object") {
+    const c = body.contactPerson;
+    const str = (v) => (typeof v === "string" ? v.trim() : "");
+    fields.contactPerson = {
+      name: str(c.name),
+      position: str(c.position),
+      email: str(c.email).toLowerCase(),
+      phone: str(c.phone),
+    };
+  }
+
+  if (body.taxIds && typeof body.taxIds === "object") {
+    const tin = checkTin(body.taxIds.tin);
+    if (!tin.ok) return { error: tin.message };
+    if (tin.warning) warnings.push(tin.warning);
+    const eori = checkEori(body.taxIds.eori);
+    if (!eori.ok) return { error: eori.message };
+    fields.taxIds = { tin: tin.value, eori: eori.value };
+  }
+
+  return { fields, warnings };
+}
+
 const createUser = async (req, res) => {
   try {
     const {
@@ -38,6 +70,11 @@ const createUser = async (req, res) => {
       });
     }
 
+    const customs = cleanCustomsFields(req.body);
+    if (customs.error) {
+      return res.status(400).json({ ok: false, message: customs.error });
+    }
+
     const existing = await User.findOne({ email: safeEmail });
     if (existing) {
       return res.status(409).json({
@@ -58,10 +95,12 @@ const createUser = async (req, res) => {
       role: role || "Shipper",
       notes,
       status: status || "pending",
+      ...customs.fields,
     });
 
     return res.status(201).json({
       ok: true,
+      warnings: customs.warnings,
       message: "User created successfully.",
       data: newUser,
       user: newUser, // backward-friendly
@@ -148,6 +187,25 @@ const updateUser = async (req, res) => {
     // Never update password here
     delete updates.password;
 
+    // Contact person + customs IDs: tidy and check formats
+    const customs = cleanCustomsFields(updates);
+    if (customs.error) {
+      return res.status(400).json({ ok: false, message: customs.error });
+    }
+    // Use dotted paths so sending only { taxIds: { eori } } leaves the TIN alone
+    for (const group of ["contactPerson", "taxIds"]) {
+      const sent = req.body[group];
+      if (sent && typeof sent === "object") {
+        const keysSent = Object.keys(sent);
+        for (const key of keysSent) {
+          if (customs.fields[group] && key in customs.fields[group]) {
+            updates[`${group}.${key}`] = customs.fields[group][key];
+          }
+        }
+      }
+      delete updates[group];
+    }
+
     // Normalize email if it’s being updated
     if (typeof updates.email === "string") {
       updates.email = normalizeEmail(updates.email);
@@ -178,6 +236,7 @@ const updateUser = async (req, res) => {
 
     return res.status(200).json({
       ok: true,
+      warnings: customs.warnings,
       message: "User updated successfully",
       data: updatedUser,
       user: updatedUser, // backward-friendly

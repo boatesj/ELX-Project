@@ -283,6 +283,43 @@ const UserDetails = () => {
                 </div>
               </SectionCard>
 
+              {/* Contact person + customs IDs (full width) */}
+              <div className="md:col-span-2">
+                <SectionCard
+                  title="Contact Person & Customs IDs"
+                  subtitle="Who you deal with, and the IDs customs asks for."
+                >
+                  <div className="grid md:grid-cols-2 md:gap-x-8 divide-y md:divide-y-0 divide-gray-200">
+                    <div className="divide-y divide-gray-200">
+                      {user.accountType !== "Individual" ? (
+                        <>
+                          <FieldRow
+                            label="Contact person"
+                            value={
+                              [user.contactPerson?.name, user.contactPerson?.position]
+                                .filter(Boolean)
+                                .join(" · ") || "—"
+                            }
+                          />
+                          <FieldRow label="Contact email" value={user.contactPerson?.email || "—"} />
+                          <FieldRow label="Contact phone" value={user.contactPerson?.phone || "—"} />
+                        </>
+                      ) : (
+                        <FieldRow label="Contact person" value="(individual customer)" />
+                      )}
+                    </div>
+                    <div className="divide-y divide-gray-200">
+                      <FieldRow
+                        label="Ghana TIN"
+                        value={user.taxIds?.tin || "Not on record – needed for Ghana customs"}
+                        mono={Boolean(user.taxIds?.tin)}
+                      />
+                      <FieldRow label="EORI" value={user.taxIds?.eori || "—"} mono={Boolean(user.taxIds?.eori)} />
+                    </div>
+                  </div>
+                </SectionCard>
+              </div>
+
               {/* Address */}
               <div className="md:col-span-2">
                 <SectionCard

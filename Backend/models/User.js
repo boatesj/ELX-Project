@@ -1,5 +1,6 @@
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
+const { checkTin, checkEori } = require("../utils/taxIds");
 const UserSchema = new mongoose.Schema(
   {
     // Customer or Staff — drives form behaviour and data requirements
@@ -12,7 +13,7 @@ const UserSchema = new mongoose.Schema(
     // CRM / Identity Fields
     accountType: {
       type: String,
-      enum: ["Business", "Individual"],
+      enum: ["Business", "Individual", "Institution"],
       default: "Business",
     },
     fullname: {
@@ -47,6 +48,37 @@ const UserSchema = new mongoose.Schema(
     address: {
       type: String,
       trim: true,
+    },
+    // Main contact person at a business or institution
+    contactPerson: {
+      name: { type: String, trim: true, default: "" },
+      position: { type: String, trim: true, default: "" },
+      email: { type: String, trim: true, lowercase: true, default: "" },
+      phone: { type: String, trim: true, default: "" },
+    },
+    // Customs identifiers (see utils/taxIds.js for formats)
+    taxIds: {
+      // Ghana GRA TIN (e.g. V0005916100) or Ghana Card PIN – needed by
+      // Ghana customs (ICUMS) for the consignee/importer
+      tin: {
+        type: String,
+        trim: true,
+        default: "",
+        validate: {
+          validator: (v) => checkTin(v).ok,
+          message: (p) => checkTin(p.value).message,
+        },
+      },
+      // UK EORI (e.g. GB123456789000) – for UK exporters; optional
+      eori: {
+        type: String,
+        trim: true,
+        default: "",
+        validate: {
+          validator: (v) => checkEori(v).ok,
+          message: (p) => checkEori(p.value).message,
+        },
+      },
     },
     // Optional notes for internal admin use
     notes: {
