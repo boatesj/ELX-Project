@@ -296,6 +296,7 @@ app.use("/api/v1/admin/backups", backupsRoute);
 app.use("/api/v1/admin/analytics", analyticsRoute);
 app.use("/api/v1/admin/logs", logsRoute);
 app.use("/api/v1/admin/calendar", calendarRoute);
+app.use("/api/v1/admin/reminders", require("./routes/reminders"));
 app.use("/api/v1/marketing", marketingRoute);
 app.use("/api/v1/search", searchRoute);
 
@@ -354,6 +355,8 @@ mongoose
     app.listen(PORT, () => {
       console.log(`🚀 Server running on port ${PORT}`);
     });
+    // Morning reminder email (see controllers/reminders.js)
+    require("./controllers/reminders").startReminderScheduler();
   })
   .catch((err) => {
     console.error("❌ DB connection failed:", err.message);

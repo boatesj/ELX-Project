@@ -29,6 +29,7 @@ const SettingSchema = new mongoose.Schema(
       replyTo: { type: String, default: "support@ellcworth.com" },
       overdueHours: { type: Number, default: 48 },
       digestTime: { type: String, default: "08:30" }, // HH:mm
+      lastDigestDate: { type: String, default: "" }, // YYYY-MM-DD (London) of the last reminder email
     },
     targets: {
       monthlyRevenueGBP: { type: Number, default: 0, min: 0 }, // 0 = not set
