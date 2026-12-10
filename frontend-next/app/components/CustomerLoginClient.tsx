@@ -30,20 +30,22 @@ export default function CustomerLoginClient() {
     return raw && raw.startsWith("/") ? raw : "/myshipments";
   }, [searchParams]);
 
-  const rememberedEmail = useMemo(() => {
-    if (typeof window === "undefined") return "";
-    const v = localStorage.getItem(CUSTOMER_REMEMBER_EMAIL_KEY);
-    return typeof v === "string" ? v : "";
-  }, []);
-
   const [showPassword, setShowPassword] = useState(false);
-  const [form, setForm] = useState(() => ({
-    email: rememberedEmail || "",
-    password: "",
-    remember: Boolean(rememberedEmail) || true,
-  }));
+  // Server and first browser render must match, so start empty and read
+  // the browser's saved email and session after the page has loaded
+  const [form, setForm] = useState({ email: "", password: "", remember: true });
   const [status, setStatus] = useState({ loading: false, error: "" });
-  const [existing, setExisting] = useState(() => readCustomerSession());
+  const [existing, setExisting] = useState<ReturnType<typeof readCustomerSession>>({
+    token: null,
+    user: null,
+    session: null,
+  });
+
+  useEffect(() => {
+    const saved = localStorage.getItem(CUSTOMER_REMEMBER_EMAIL_KEY) || "";
+    if (saved) setForm((f) => (f.email ? f : { ...f, email: saved }));
+    setExisting(readCustomerSession());
+  }, []);
 
   useEffect(() => {
     const onStorage = () => setExisting(readCustomerSession());

@@ -47,6 +47,9 @@ export interface CustomerAuth {
 }
 
 export function readCustomerSession(): CustomerAuth {
+  // No browser storage while the server renders the page
+  if (typeof window === "undefined") return { token: null, user: null, session: null };
+
   const token =
     localStorage.getItem(CUSTOMER_TOKEN_KEY) ||
     sessionStorage.getItem(CUSTOMER_TOKEN_KEY);
