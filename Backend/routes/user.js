@@ -61,7 +61,7 @@ router.get("/:id/shipments/pdf", requireAuth, requireAdmin, async (req, res) => 
     }
 
     const shipments = await Shipment.find({ customer: id, isDeleted: { $ne: true } })
-      .select("referenceNo mode cargo.container.size ports status shippingDate createdAt ops.agentBookingRef")
+      .select("referenceNo mode cargo.container.size ports status shippingDate createdAt bookedAt ops.agentBookingRef")
       .lean();
     const settings = (await Setting.findOne().lean()) || {};
 

@@ -495,6 +495,10 @@ const Shipment = () => {
             ? new Date(s.shippingDate).toISOString().slice(0, 10)
             : "",
           eta: s.eta ? new Date(s.eta).toISOString().slice(0, 10) : "",
+          bookedAt:
+            s.bookedAt || s.createdAt
+              ? new Date(s.bookedAt || s.createdAt).toISOString().slice(0, 10)
+              : "",
 
           shipperName: s.shipper?.name || "",
           shipperAddress: s.shipper?.address || "",
@@ -625,6 +629,12 @@ const Shipment = () => {
         ? new Date(form.shippingDate)
         : shipment?.shippingDate,
       eta: form.eta ? new Date(form.eta) : shipment?.eta,
+      // Only send the booking date when it was changed (keeps the time on untouched records)
+      ...(form.bookedAt &&
+      form.bookedAt !==
+        new Date(shipment?.bookedAt || shipment?.createdAt || 0).toISOString().slice(0, 10)
+        ? { bookedAt: form.bookedAt }
+        : {}),
 
       cargo: {
         description: form.cargoDescription,
@@ -1386,7 +1396,15 @@ const Shipment = () => {
                 </Field>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+                <Field label="Booked on">
+                  <Input
+                    type="date"
+                    value={form.bookedAt}
+                    max={new Date().toISOString().slice(0, 10)}
+                    onChange={handleChange("bookedAt")}
+                  />
+                </Field>
                 <Field
                   label={`ETD (${isSea ? "sailing date" : "departure date"})`}
                 >
@@ -1503,7 +1521,15 @@ const Shipment = () => {
                 </Field>
               </div>
 
-              <div className="grid grid-cols-2 gap-4 mt-2">
+              <div className="grid grid-cols-3 gap-4 mt-2">
+                <Field label="Booked on">
+                  <Input
+                    type="date"
+                    value={form.bookedAt}
+                    max={new Date().toISOString().slice(0, 10)}
+                    onChange={handleChange("bookedAt")}
+                  />
+                </Field>
                 <Field
                   label={`ETD (${isSea ? "sailing date" : "departure date"})`}
                 >

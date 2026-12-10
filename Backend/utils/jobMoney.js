@@ -88,7 +88,11 @@ function derivedPaymentStatus(s) {
   return null;
 }
 
+/** The date a job counts as booked: the admin-set booking date, else when it was entered. */
+const bookedDate = (s) => s?.bookedAt || s?.createdAt;
+
 module.exports = {
+  bookedDate,
   COST_CATEGORIES,
   COST_CATEGORY_VALUES,
   PAYMENT_METHODS,

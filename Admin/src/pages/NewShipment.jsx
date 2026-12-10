@@ -85,6 +85,8 @@ const NewShipment = () => {
     weight: "",
     estimatedCost: "",
     readyDate: "",
+    // When the customer booked: today, or an earlier date when entering old orders
+    bookedAt: new Date().toISOString().slice(0, 10),
     notes: "",
   });
 
@@ -235,6 +237,7 @@ const NewShipment = () => {
 
         // Dates
         shippingDate: shippingDateValue, // "YYYY-MM-DD" from input is valid ISO8601
+        bookedAt: form.bookedAt || undefined,
       };
 
       const res = await authRequest.post("/shipments", payload);
@@ -377,6 +380,22 @@ const NewShipment = () => {
                   />
                   <p className="text-[10px] text-gray-500 mt-0.5">
                     When cargo / documents will be ready.
+                  </p>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-gray-700">
+                    Booking date
+                  </label>
+                  <input
+                    type="date"
+                    value={form.bookedAt}
+                    max={new Date().toISOString().slice(0, 10)}
+                    onChange={handleChange("bookedAt")}
+                    className="border border-gray-300 rounded px-3 py-2 text-sm bg-white"
+                  />
+                  <p className="text-[10px] text-gray-500 mt-0.5">
+                    When the customer booked. Change it when entering past orders – reports use this date.
                   </p>
                 </div>
               </div>

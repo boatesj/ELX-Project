@@ -264,6 +264,11 @@ function sanitizeUpdatesForRole(req, updates) {
 
     // ✅ Container ops (agent ref, deadlines) are admin-only
     delete clean.ops;
+
+    // Booking date is set by staff only
+    delete clean.bookedAt;
+  } else if (clean.bookedAt === "" || clean.bookedAt === null) {
+    delete clean.bookedAt; // blank = leave as it is
   }
 
   // Job money has its own admin route (PUT /shipments/:id/finance)
@@ -942,6 +947,16 @@ async function createPublicLeadShipment(req, res) {
     });
   }
 }
+/** Booking date must be a real date and not in the future (a day's grace for time zones). */
+function checkBookedAt(value) {
+  if (value === "" || value === null || value === undefined) return "";
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return "Booking date is not a valid date";
+  if (d.getTime() > Date.now() + 24 * 60 * 60 * 1000) return "Booking date can't be in the future";
+  if (d.getFullYear() < 2000) return "Booking date looks wrong";
+  return "";
+}
+
 async function createShipment(req, res) {
   try {
     const payload = { ...req.body };
@@ -965,6 +980,17 @@ async function createShipment(req, res) {
     }
 
     if (userId) payload.createdBy = userId;
+
+    // Money and staff-only fields have their own admin routes
+    delete payload.finance;
+    if (!admin) {
+      delete payload.bookedAt;
+      delete payload.paymentStatus;
+    } else if (payload.bookedAt !== undefined) {
+      const bad = checkBookedAt(payload.bookedAt);
+      if (bad) return res.status(400).json({ message: bad });
+      if (payload.bookedAt === "" || payload.bookedAt === null) delete payload.bookedAt;
+    }
 
     const shipment = await Shipment.create(payload);
 
@@ -1108,6 +1134,10 @@ async function updateShipment(req, res) {
       return res.status(404).json({ message: error });
 
     const updates = sanitizeUpdatesForRole(req, req.body || {});
+    if (updates.bookedAt !== undefined) {
+      const bad = checkBookedAt(updates.bookedAt);
+      if (bad) return res.status(400).json({ message: bad });
+    }
     const prevStatus = shipment.status;
     Object.assign(shipment, updates);
 
@@ -2517,7 +2547,7 @@ async function getOpsDashboard(req, res) {
       ],
     })
       .select(
-        "referenceNo status mode serviceType channel createdAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency ops.deadlines trackingEvents.date customer",
+        "+finance referenceNo status mode serviceType channel createdAt bookedAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges ops.deadlines trackingEvents.date customer",
       )
       .populate("customer", "fullname taxIds.tin")
       .lean();
@@ -2546,11 +2576,12 @@ async function getExecSnapshot(req, res) {
         $or: [
           { status: { $nin: ["delivered", "cancelled"] } },
           { createdAt: { $gte: yearAgo } },
+          { bookedAt: { $gte: yearAgo } },
           { updatedAt: { $gte: recent } },
         ],
       })
         .select(
-          "+finance referenceNo status mode serviceType createdAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges paymentStatus ops.deadlines trackingEvents.date customer",
+          "+finance referenceNo status mode serviceType createdAt bookedAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges paymentStatus ops.deadlines trackingEvents.date customer",
         )
         .populate("customer", "fullname taxIds.tin")
         .lean(),
@@ -2713,13 +2744,14 @@ async function loadReport(req) {
   // Jobs booked in range, plus anything with money moving in range
   filter.$or = [
     { createdAt: { $gte: range.from, $lt: range.to } },
+    { bookedAt: { $gte: range.from, $lt: range.to } },
     { "finance.payments.receivedAt": { $gte: range.from, $lt: range.to } },
     { "finance.costs.paidAt": { $gte: range.from, $lt: range.to } },
   ];
 
   const shipments = await Shipment.find(filter)
     .select(
-      "+finance referenceNo status mode serviceType createdAt shipper.name ports cargo.container.size cargo.packages cargo.weight quote.total quote.currency charges paymentStatus customer isDeleted",
+      "+finance referenceNo status mode serviceType createdAt bookedAt shipper.name ports cargo.container.size cargo.packages cargo.weight quote.total quote.currency charges paymentStatus customer isDeleted",
     )
     .populate("customer", "fullname")
     .lean();
