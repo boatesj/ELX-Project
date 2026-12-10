@@ -1067,6 +1067,26 @@ async function getUserShipment(req, res) {
   }
 }
 
+/**
+ * Who receives customer-facing emails: the paying customer (the account the
+ * shipment belongs to), never the shipper/consignee.
+ * Returns { email, name } - email is "" when the account has none.
+ */
+async function resolvePayerContact(shipment) {
+  const cust = shipment?.customer;
+  if (cust && typeof cust === "object" && cust.email) {
+    return { email: String(cust.email).trim(), name: cust.fullname || "Customer" };
+  }
+  if (!cust) return { email: "", name: "Customer" };
+  const id = cust._id || cust;
+  if (!mongoose.isValidObjectId(id)) return { email: "", name: "Customer" };
+  const user = await User.findById(id).select("fullname email").lean();
+  return {
+    email: String(user?.email || "").trim(),
+    name: user?.fullname || "Customer",
+  };
+}
+
 async function updateShipment(req, res) {
   try {
     const { id } = req.params;
@@ -1112,10 +1132,14 @@ async function updateShipment(req, res) {
         shipment.serviceType === "air_freight" || /air/i.test(String(shipment.mode || ""));
       const label =
         (isAir && AIR_STATUS_LABELS[updates.status]) || STATUS_LABELS[updates.status];
-      const toEmail = shipment.shipper?.email;
+      const payer = await resolvePayerContact(shipment);
+      const toEmail = payer.email;
+      if (label && !toEmail) {
+        console.warn(`Status email skipped for ${shipment.referenceNo || shipment._id}: customer has no email`);
+      }
       if (label && toEmail) {
         const ref = shipment.referenceNo || shipment._id;
-        const shipperName = shipment.shipper?.name || "Customer";
+        const shipperName = payer.name;
         dispatchMail({
           to: toEmail,
           subject: `Shipment Update — ${label} [${ref}]`,
@@ -1630,12 +1654,12 @@ async function sendQuoteEmail(req, res) {
     shipment.quote.total = computed.total;
 
     const customerEmail = String(
-      req.body?.toEmail || shipment.shipper?.email || "",
+      req.body?.toEmail || (await resolvePayerContact(shipment)).email || "",
     ).trim();
 
     if (!customerEmail) {
       return res.status(400).json({
-        message: "No recipient email found (shipper.email is missing).",
+        message: "No recipient email found (the customer account has no email).",
       });
     }
 
@@ -1763,7 +1787,7 @@ async function sendQuoteEmail(req, res) {
  * ✅ ADMIN: Send Booking Confirmation email + mark booking_confirmed (truth rules)
  * --------------------------------------------------
  * @route   POST /api/v1/shipments/:id/booking/confirm
- * Optional body: { toEmail } // defaults to shipment.shipper.email
+ * Optional body: { toEmail } // defaults to the paying customer's email
  *
  * LOCKED RULE:
  * - Only mark booking_confirmed after SMTP confirms send (messageId present).
@@ -1805,12 +1829,12 @@ async function sendBookingConfirmationEmail(req, res) {
     }
 
     const customerEmail = String(
-      req.body?.toEmail || shipment.shipper?.email || "",
+      req.body?.toEmail || (await resolvePayerContact(shipment)).email || "",
     ).trim();
 
     if (!customerEmail) {
       return res.status(400).json({
-        message: "No recipient email found (shipper.email is missing).",
+        message: "No recipient email found (the customer account has no email).",
       });
     }
 

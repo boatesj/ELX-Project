@@ -50,8 +50,8 @@ const PendingShipmentEmail = async () => {
       // ✅ Construct the message
       const message = {
         from: process.env.EMAIL,
-        to: shipper.email || process.env.SUPPORT_EMAIL,
-        cc: [consignee.email, notify.email].filter(Boolean),
+        // Payer only: the customer account, never shipper/consignee
+        to: shipment.customer?.email || process.env.SUPPORT_EMAIL,
         subject: `📦 Shipment ${shipment.referenceNo} – Now Pending`,
         html,
       };
@@ -59,7 +59,7 @@ const PendingShipmentEmail = async () => {
       try {
         await dispatchMail(message);
         console.log(
-          `✅ Pending shipment email sent to ${shipper.email || "N/A"} for ${shipment.referenceNo}`
+          `✅ Pending shipment email sent to ${shipment.customer?.email || "support"} for ${shipment.referenceNo}`
         );
 
         // ✅ Mark as notified (do NOT change shipment status automatically)
