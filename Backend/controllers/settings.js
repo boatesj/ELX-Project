@@ -40,6 +40,11 @@ async function updateSettings(req, res) {
     payload.targets = clean;
   }
 
+  // Set only by the reminder scheduler - a stale settings page must not reset it
+  if (payload.notifications && typeof payload.notifications === "object") {
+    delete payload.notifications.lastDigestDate;
+  }
+
   for (const k of allowed) {
     if (payload[k] && typeof payload[k] === "object") {
       // Merge defensively

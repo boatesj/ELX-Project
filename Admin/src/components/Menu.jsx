@@ -12,6 +12,7 @@ import {
   FaCalendarAlt,
   FaTasks,
   FaFileInvoiceDollar,
+  FaBell,
   FaEnvelope,
   FaStar,
   FaAddressBook,
@@ -91,6 +92,17 @@ function Menu({ onNavigate }) {
             >
               <FaTasks className="text-[18px]" />
               <span>Today's work</span>
+            </NavLink>
+          </li>
+
+          <li>
+            <NavLink
+              to="/reminders"
+              className={linkClass}
+              onClick={handleNavClick}
+            >
+              <FaBell className="text-[18px]" />
+              <span>Reminders</span>
             </NavLink>
           </li>
 
