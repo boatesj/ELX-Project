@@ -16,6 +16,7 @@ const {
   updateStatus,
   getDashboardStats,
   getOpsDashboard,
+  getExecSnapshot,
   respondToQuote,
 
   // ✅ NEW quote handlers
@@ -113,6 +114,13 @@ router.get("/dashboard", requireAuth, requireRole("admin"), getDashboardStats);
  * @access  Admin
  */
 router.get("/ops-dashboard", requireAuth, requireRole("admin"), getOpsDashboard);
+
+/**
+ * @route   GET /shipments/exec-snapshot
+ * @desc    Director's snapshot: health, revenue vs target, money owed, volume, quotes, service, customers
+ * @access  Admin
+ */
+router.get("/exec-snapshot", requireAuth, requireRole("admin"), getExecSnapshot);
 
 /**
  * @route   GET /shipments/track/:ref
