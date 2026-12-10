@@ -36,6 +36,8 @@ const DeliveredShipmentEmail = async () => {
 
       // 🖋️ Render EJS template
       const html = await ejs.renderFile(templatePath, {
+        // Greet the paying customer (e.g. the university), not the consignee
+        customerName: shipment.customer?.fullname || "",
         shipper,
         consignee,
         notify,

@@ -199,7 +199,7 @@ async function findAccessibleShipmentById(req, id, opts = {}) {
   }
 
   let q = Shipment.findOne(base);
-  if (populateCustomer) q = q.populate("customer", "fullname email country");
+  if (populateCustomer) q = q.populate("customer", "fullname email country contactPerson");
   if (lean) q = q.lean();
 
   const shipment = await q;
@@ -406,9 +406,10 @@ function brandHeaderHtml({ title, reference }) {
 /**
  * ✅ CORPORATE Quote Email HTML
  */
-function buildQuoteEmailHtml({ shipment, quote, approveInstruction }) {
+function buildQuoteEmailHtml({ shipment, quote, approveInstruction, recipientName }) {
   const refRaw = shipment.referenceNo || "";
-  const shipperName = escapeHtml(shipment.shipper?.name || "Customer");
+  // Greeting goes to the payer (e.g. university procurement), not the UK shipper
+  const shipperName = escapeHtml(recipientName || "Customer");
   const origin = escapeHtml(shipment.ports?.originPort || "");
   const dest = escapeHtml(shipment.ports?.destinationPort || "");
   const serviceType = escapeHtml(shipment.serviceType || "");
@@ -596,9 +597,10 @@ function buildQuoteEmailHtml({ shipment, quote, approveInstruction }) {
 /**
  * ✅ Booking Confirmation Email builders
  */
-function buildBookingConfirmationEmailHtml({ shipment }) {
+function buildBookingConfirmationEmailHtml({ shipment, recipientName }) {
   const refRaw = shipment.referenceNo || "";
-  const shipperName = escapeHtml(shipment.shipper?.name || "Customer");
+  // Greeting goes to the payer (e.g. university procurement), not the UK shipper
+  const shipperName = escapeHtml(recipientName || "Customer");
   const origin = escapeHtml(shipment.ports?.originPort || "");
   const dest = escapeHtml(shipment.ports?.destinationPort || "");
   const serviceType = escapeHtml(shipment.serviceType || "");
@@ -1098,22 +1100,35 @@ async function getUserShipment(req, res) {
 }
 
 /**
- * Who receives customer-facing emails: the paying customer (the account the
- * shipment belongs to), never the shipper/consignee.
- * Returns { email, name } - email is "" when the account has none.
+ * Who receives customer-facing emails (quotes, booking confirmations, status
+ * updates): the paying customer - the account the shipment belongs to, e.g.
+ * the university - never the shipper (UK producer) or consignee.
+ * For an institution with a named contact person (e.g. procurement), the email
+ * goes to that person and the account's main email is copied in.
+ * Returns { email, cc, name, organisation } - email is "" when there is none.
  */
 async function resolvePayerContact(shipment) {
+  const none = { email: "", cc: "", name: "Customer", organisation: "" };
   const cust = shipment?.customer;
-  if (cust && typeof cust === "object" && cust.email) {
-    return { email: String(cust.email).trim(), name: cust.fullname || "Customer" };
+  if (!cust) return none;
+
+  let user = cust;
+  if (typeof cust !== "object" || !cust.email || cust.contactPerson === undefined) {
+    const id = cust._id || cust;
+    if (!mongoose.isValidObjectId(id)) return none;
+    user = await User.findById(id).select("fullname email contactPerson").lean();
+    if (!user) return none;
   }
-  if (!cust) return { email: "", name: "Customer" };
-  const id = cust._id || cust;
-  if (!mongoose.isValidObjectId(id)) return { email: "", name: "Customer" };
-  const user = await User.findById(id).select("fullname email").lean();
+
+  const account = String(user.email || "").trim();
+  const contactEmail = String(user.contactPerson?.email || "").trim();
+  const contactName = String(user.contactPerson?.name || "").trim();
+  const email = contactEmail || account;
   return {
-    email: String(user?.email || "").trim(),
-    name: user?.fullname || "Customer",
+    email,
+    cc: contactEmail && account && contactEmail.toLowerCase() !== account.toLowerCase() ? account : "",
+    name: (contactEmail && contactName) || user.fullname || "Customer",
+    organisation: user.fullname || "",
   };
 }
 
@@ -1168,6 +1183,7 @@ async function updateShipment(req, res) {
         (isAir && AIR_STATUS_LABELS[updates.status]) || STATUS_LABELS[updates.status];
       const payer = await resolvePayerContact(shipment);
       const toEmail = payer.email;
+      const ccEmail = payer.cc;
       if (label && !toEmail) {
         console.warn(`Status email skipped for ${shipment.referenceNo || shipment._id}: customer has no email`);
       }
@@ -1176,6 +1192,7 @@ async function updateShipment(req, res) {
         const shipperName = payer.name;
         dispatchMail({
           to: toEmail,
+          cc: ccEmail || undefined,
           subject: `Shipment Update — ${label} [${ref}]`,
           html: `
             <p>Dear ${shipperName},</p>
@@ -1687,9 +1704,9 @@ async function sendQuoteEmail(req, res) {
     shipment.quote.tax = computed.taxTotal;
     shipment.quote.total = computed.total;
 
-    const customerEmail = String(
-      req.body?.toEmail || (await resolvePayerContact(shipment)).email || "",
-    ).trim();
+    const payer = await resolvePayerContact(shipment);
+    const customerEmail = String(req.body?.toEmail || payer.email || "").trim();
+    const ccEmail = req.body?.toEmail ? "" : payer.cc;
 
     if (!customerEmail) {
       return res.status(400).json({
@@ -1714,6 +1731,7 @@ async function sendQuoteEmail(req, res) {
       shipment,
       quote: shipment.quote,
       approveInstruction: approveText,
+      recipientName: payer.name,
     });
 
     const textBody = [
@@ -1738,6 +1756,7 @@ async function sendQuoteEmail(req, res) {
 
     const mail = await dispatchMail({
       to: customerEmail,
+      cc: ccEmail || undefined,
       subject: `${BRAND.name} — Freight Quote | Ref: ${shipment.referenceNo}`,
       html: htmlBody,
       text: textBody,
@@ -1862,9 +1881,9 @@ async function sendBookingConfirmationEmail(req, res) {
       });
     }
 
-    const customerEmail = String(
-      req.body?.toEmail || (await resolvePayerContact(shipment)).email || "",
-    ).trim();
+    const payer = await resolvePayerContact(shipment);
+    const customerEmail = String(req.body?.toEmail || payer.email || "").trim();
+    const ccEmail = req.body?.toEmail ? "" : payer.cc;
 
     if (!customerEmail) {
       return res.status(400).json({
@@ -1872,11 +1891,12 @@ async function sendBookingConfirmationEmail(req, res) {
       });
     }
 
-    const htmlBody = buildBookingConfirmationEmailHtml({ shipment });
+    const htmlBody = buildBookingConfirmationEmailHtml({ shipment, recipientName: payer.name });
     const textBody = buildBookingConfirmationText({ shipment });
 
     const mail = await dispatchMail({
       to: customerEmail,
+      cc: ccEmail || undefined,
       subject: `${BRAND.name} — Booking Confirmed | Ref: ${shipment.referenceNo}`,
       html: htmlBody,
       text: textBody,

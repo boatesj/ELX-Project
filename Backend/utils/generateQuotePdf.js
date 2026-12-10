@@ -34,7 +34,10 @@ function generateQuotePdf(shipment, settings) {
     const tradingName = settings?.company?.tradingName || "Ellcworth Express";
     const currency    = shipment?.quote?.currency || settings?.company?.currency || "GBP";
     const q           = shipment.quote || {};
-    const shipper     = shipment.shipper || {};
+    // Bill the paying customer (e.g. the university), not the UK shipper
+    const payer       = shipment.customer && typeof shipment.customer === "object" ? shipment.customer : null;
+    const billTo      = payer?.fullname || shipment.shipper?.name || "—";
+    const attn        = payer?.contactPerson?.name ? `Attn: ${payer.contactPerson.name}` : "";
     const ports       = shipment.ports || {};
     const ref         = shipment.referenceNo || "—";
 
@@ -66,26 +69,38 @@ function generateQuotePdf(shipment, settings) {
     doc.text("DATE ISSUED",      50,  metaTop + 18);
     doc.text("VALID UNTIL",      50,  metaTop + 36);
     doc.text("BILL TO",          col2, metaTop);
-    doc.text("ROUTE",            col2, metaTop + 18);
-    doc.text("MODE",             col2, metaTop + 36);
+
+    // Long institution names wrap onto a second line; push the rest down
+    doc.fontSize(9).font("Helvetica-Bold");
+    const billToH = Math.min(doc.heightOfString(billTo, { width: 225 }), 22);
+    const extra = billToH > 12 ? 10 : 0;
+    doc.fontSize(8).font("Helvetica").fillColor(BRAND.grey);
+    doc.text("ROUTE",            col2, metaTop + 18 + extra);
+    doc.text("MODE",             col2, metaTop + 36 + extra);
 
     doc.fontSize(9).font("Helvetica-Bold").fillColor(BRAND.dark);
     doc.text(ref,                              50,  metaTop + 9);
     doc.text(formatDate(new Date()),           50,  metaTop + 27);
     doc.text(formatDate(q.validUntil),         50,  metaTop + 45);
-    doc.text(shipper.name || "—",             col2, metaTop + 9);
+    doc.text(billTo, col2, metaTop + 9, { width: 225, height: 22, ellipsis: true });
+    if (attn) {
+      doc.fontSize(7.5).font("Helvetica").fillColor(BRAND.grey)
+         .text(attn, col2 + 120, metaTop, { width: 105, align: "right", height: 9, ellipsis: true });
+      doc.fontSize(9).font("Helvetica-Bold").fillColor(BRAND.dark);
+    }
+    // Helvetica has no arrow glyph, so write "to"
     doc.text(
-      `${ports.originPort || "UK"} → ${ports.destinationPort || "—"}`,
-      col2, metaTop + 27
+      `${ports.originPort || "UK"} to ${ports.destinationPort || "—"}`,
+      col2, metaTop + 27 + extra
     );
-    doc.text(shipment.mode || "—",            col2, metaTop + 45);
+    doc.text(shipment.mode || "—",            col2, metaTop + 45 + extra);
 
     // Divider
-    doc.moveTo(50, metaTop + 62).lineTo(545, metaTop + 62)
+    doc.moveTo(50, metaTop + 62 + extra).lineTo(545, metaTop + 62 + extra)
        .strokeColor(BRAND.lightGrey).lineWidth(1).stroke();
 
     // ── Line items table ──────────────────────────────────────────────────
-    const tableTop = metaTop + 75;
+    const tableTop = metaTop + 75 + extra;
     const cols     = { code: 50, label: 120, qty: 330, unit: 390, amount: 470 };
 
     // Table header

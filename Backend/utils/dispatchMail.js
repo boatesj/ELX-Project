@@ -48,6 +48,7 @@ function buildTransport() {
       async sendMail(msg) {
         console.log("📧 [MAIL_TRANSPORT=console] Email would send:", {
           to: msg.to,
+          cc: msg.cc,
           from: msg.from,
           replyTo: msg.replyTo,
           subject: msg.subject,
@@ -75,6 +76,7 @@ function buildTransport() {
       return client.sendEmail({
         From: msg.from,
         To: msg.to,
+        Cc: msg.cc || undefined,
         Subject: msg.subject,
         HtmlBody: msg.html || undefined,
         TextBody: msg.text || undefined,
@@ -93,7 +95,7 @@ function buildTransport() {
  *   response?: string
  * }
  */
-async function dispatchMail({ to, subject, html, text, from, replyTo }) {
+async function dispatchMail({ to, cc, subject, html, text, from, replyTo }) {
   const env = process.env;
 
   const resolvedFrom = String(from || pickFromAddress(env) || "").trim();
@@ -110,6 +112,7 @@ async function dispatchMail({ to, subject, html, text, from, replyTo }) {
   const transport = buildTransport();
   const msg = {
     to,
+    cc: cc || undefined, // optional copy, e.g. the institution's main email
     from: resolvedFrom,
     replyTo: resolvedReplyTo,
     subject,
@@ -120,6 +123,7 @@ async function dispatchMail({ to, subject, html, text, from, replyTo }) {
   console.log("📬 dispatchMail attempt:", {
     mode: transport.mode,
     to,
+    cc,
     from: resolvedFrom,
     replyTo: resolvedReplyTo,
     subject,
