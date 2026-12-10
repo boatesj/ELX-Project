@@ -57,8 +57,8 @@ const DeliveredShipmentEmail = async () => {
       // ✉️ Build message object
       const message = {
         from: process.env.EMAIL,
-        to: consignee.email || shipper.email || shipment.customer?.email || "support@ellcworth.com",
-        cc: [shipper.email, notify.email].filter(Boolean),
+        // Payer only: the customer account, never shipper/consignee
+        to: shipment.customer?.email || "support@ellcworth.com",
         subject: `✅ Delivered: Shipment ${shipment.referenceNo || ""} Successfully Completed`,
         html,
       };
