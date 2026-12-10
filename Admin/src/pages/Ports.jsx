@@ -7,6 +7,7 @@ const initialForm = {
   name: "",
   country: "",
   type: "both", // origin / destination / both
+  kind: "both", // seaport / airport / both
   isActive: true,
 };
 
@@ -106,6 +107,7 @@ function Ports() {
       name: port.name || "",
       country: port.country || "",
       type: port.type || "both",
+      kind: port.kind || "both",
       isActive: port.isActive ?? true,
     });
     setEditingId(port._id);
@@ -241,6 +243,20 @@ function Ports() {
           </div>
 
           <div className="flex flex-col gap-1">
+            <label className="text-xs font-semibold text-gray-600">Seaport / airport</label>
+            <select
+              name="kind"
+              value={form.kind}
+              onChange={handleChange}
+              className="rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-[#FFA500] focus:outline-none"
+            >
+              <option value="seaport">Seaport (sea freight)</option>
+              <option value="airport">Airport (air freight)</option>
+              <option value="both">Both / city</option>
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1">
             <label className="text-xs font-semibold text-gray-600">Type</label>
             <select
               name="type"
@@ -370,6 +386,7 @@ function Ports() {
                 <th className="px-3 py-2 text-left">Code</th>
                 <th className="px-3 py-2 text-left">Name</th>
                 <th className="px-3 py-2 text-left">Country</th>
+                <th className="px-3 py-2 text-left">Kind</th>
                 <th className="px-3 py-2 text-left">Type</th>
                 <th className="px-3 py-2 text-left">Status</th>
                 <th className="px-3 py-2 text-right">Actions</th>
@@ -386,6 +403,9 @@ function Ports() {
                   </td>
                   <td className="px-3 py-2 text-gray-800">{port.name}</td>
                   <td className="px-3 py-2 text-gray-600">{port.country}</td>
+                  <td className="px-3 py-2 text-gray-600">
+                    {{ seaport: "Seaport", airport: "Airport" }[port.kind] || "Both"}
+                  </td>
                   <td className="px-3 py-2 text-gray-600 capitalize">
                     {port.type}
                   </td>

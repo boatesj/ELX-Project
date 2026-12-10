@@ -29,6 +29,7 @@ type Shipment = {
   referenceNo?: string;
   status?: string;
   mode?: string;
+  serviceType?: string;
   createdAt?: string;
   shippingDate?: string;
   eta?: string;
@@ -66,8 +67,8 @@ const STATUS_LABELS: Record<string, string> = {
   cancelled: "Cancelled",
 };
 
-// Progress tracker stages for active shipments
-const STAGES = [
+// Progress tracker stages for active shipments (same statuses, air wording differs)
+const SEA_STAGES = [
   { label: "Booked", statuses: ["pending", "booked"] },
   { label: "At port", statuses: ["at_origin_yard"] },
   { label: "Loaded", statuses: ["loaded"] },
@@ -75,6 +76,22 @@ const STAGES = [
   { label: "Arrived", statuses: ["arrived", "cleared"] },
   { label: "Delivered", statuses: ["delivered"] },
 ];
+const AIR_STAGES = [
+  { label: "Booked", statuses: ["pending", "booked"] },
+  { label: "At airport", statuses: ["at_origin_yard"] },
+  { label: "Loaded", statuses: ["loaded"] },
+  { label: "In flight", statuses: ["sailed"] },
+  { label: "Landed", statuses: ["arrived", "cleared"] },
+  { label: "Delivered", statuses: ["delivered"] },
+];
+const AIR_STATUS_LABELS: Record<string, string> = {
+  at_origin_yard: "At the airport",
+  loaded: "Loaded on aircraft",
+  sailed: "In flight",
+  arrived: "Landed",
+};
+const isAir = (s: Shipment) =>
+  s.serviceType === "air_freight" || /air/i.test(String(s.mode || ""));
 
 // What we need from the customer, by deadline type
 const DEADLINE_ACTIONS: Record<string, string> = {
@@ -84,7 +101,8 @@ const DEADLINE_ACTIONS: Record<string, string> = {
 };
 
 const statusOf = (s: Shipment) => String(s.status || "pending").toLowerCase();
-const labelOf = (status: string) =>
+const labelOf = (status: string, air = false) =>
+  (air ? AIR_STATUS_LABELS[status] : undefined) ||
   STATUS_LABELS[status] ||
   status.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 
@@ -140,7 +158,8 @@ function nextAction(s: Shipment): { text: string; due: Date; overdue: boolean } 
 
 // ---------------- Pieces ----------------
 
-function ProgressTracker({ status }: { status: string }) {
+function ProgressTracker({ status, air }: { status: string; air: boolean }) {
+  const STAGES = air ? AIR_STAGES : SEA_STAGES;
   const current = Math.max(
     0,
     STAGES.findIndex((st) => st.statuses.includes(status)),
@@ -224,13 +243,13 @@ function ActiveCard({ s }: { s: Shipment }) {
         <div className="flex items-center gap-3 md:flex-col md:items-end">
           <span className="inline-flex items-center gap-2 rounded-full bg-emerald-400/15 border border-emerald-400/50 px-3 py-1 text-xs md:text-sm font-semibold text-emerald-300">
             <LiveDot />
-            {labelOf(status)}
+            {labelOf(status, isAir(s))}
           </span>
           <DetailsLink id={s._id || s.id} />
         </div>
       </div>
 
-      <ProgressTracker status={status} />
+      <ProgressTracker status={status} air={isAir(s)} />
 
       <div className="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-xs text-slate-300">
         <span>

@@ -4,6 +4,7 @@ import { authRequest } from "../requestMethods";
 import DuplicateBookingPanel from "../components/DuplicateBookingPanel";
 import BookingOpsPanel from "../components/BookingOpsPanel";
 import ShipmentProgressPanel from "../components/ShipmentProgressPanel";
+import PortPicker from "../components/PortPicker";
 
 const STATUS_OPTIONS = [
   "request_received",
@@ -1348,11 +1349,13 @@ const Shipment = () => {
                 <Field
                   label={isSea ? "Origin port" : "Origin airport / location"}
                 >
-                  <Input
-                    type="text"
+                  <PortPicker
                     value={form.originPort}
-                    onChange={handleChange("originPort")}
+                    onChange={(v) => setForm((prev) => ({ ...prev, originPort: v }))}
+                    isAir={!isSea}
+                    direction="origin"
                     placeholder={isSea ? "Southampton" : "Heathrow (LHR)"}
+                    inputClassName="border border-gray-300 rounded px-3 py-2 text-sm w-full bg-white"
                   />
                 </Field>
                 <Field
@@ -1360,11 +1363,13 @@ const Shipment = () => {
                     isSea ? "Destination port" : "Destination airport / city"
                   }
                 >
-                  <Input
-                    type="text"
+                  <PortPicker
                     value={form.destinationPort}
-                    onChange={handleChange("destinationPort")}
+                    onChange={(v) => setForm((prev) => ({ ...prev, destinationPort: v }))}
+                    isAir={!isSea}
+                    direction="destination"
                     placeholder={isSea ? "Tema" : "Accra (ACC)"}
+                    inputClassName="border border-gray-300 rounded px-3 py-2 text-sm w-full bg-white"
                   />
                 </Field>
               </div>
@@ -1461,10 +1466,13 @@ const Shipment = () => {
                 <Field
                   label={isSea ? "Origin port" : "Origin airport / location"}
                 >
-                  <Input
+                  <PortPicker
                     value={form.originPort}
-                    onChange={handleChange("originPort")}
+                    onChange={(v) => setForm((prev) => ({ ...prev, originPort: v }))}
+                    isAir={!isSea}
+                    direction="origin"
                     placeholder={isSea ? "Southampton" : "Heathrow (LHR)"}
+                    inputClassName="border border-gray-300 rounded px-3 py-2 text-sm w-full bg-white"
                   />
                 </Field>
                 <Field
@@ -1472,10 +1480,13 @@ const Shipment = () => {
                     isSea ? "Destination port" : "Destination airport / city"
                   }
                 >
-                  <Input
+                  <PortPicker
                     value={form.destinationPort}
-                    onChange={handleChange("destinationPort")}
+                    onChange={(v) => setForm((prev) => ({ ...prev, destinationPort: v }))}
+                    isAir={!isSea}
+                    direction="destination"
                     placeholder={isSea ? "Tema" : "Accra (ACC)"}
+                    inputClassName="border border-gray-300 rounded px-3 py-2 text-sm w-full bg-white"
                   />
                 </Field>
               </div>

@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { authRequest } from "../requestMethods";
 
-// Same journey the customer sees on My Shipments (Cleared is shown to them as "Arrived")
-const STAGES = [
+// Same journey the customer sees on My Shipments (Cleared is shown to them as "Arrived").
+// The statuses are shared; only the wording changes for air.
+const SEA_STAGES = [
   { status: "booked", label: "Booked" },
   { status: "at_origin_yard", label: "At port" },
   { status: "loaded", label: "Loaded" },
@@ -11,6 +12,18 @@ const STAGES = [
   { status: "cleared", label: "Cleared customs" },
   { status: "delivered", label: "Delivered" },
 ];
+const AIR_STAGES = [
+  { status: "booked", label: "Booked" },
+  { status: "at_origin_yard", label: "At airport" },
+  { status: "loaded", label: "Loaded on aircraft" },
+  { status: "sailed", label: "In flight" },
+  { status: "arrived", label: "Landed" },
+  { status: "cleared", label: "Cleared customs" },
+  { status: "delivered", label: "Delivered" },
+];
+
+const isAirShipment = (s) =>
+  /air/i.test(String(s?.mode || "")) || s?.serviceType === "air_freight";
 
 const QUOTE_STATUSES = [
   "request_received",
@@ -48,6 +61,7 @@ function ShipmentProgressPanel({ shipment, onUpdated }) {
 
   if (!shipment?._id) return null;
 
+  const STAGES = isAirShipment(shipment) ? AIR_STAGES : SEA_STAGES;
   const status = String(shipment.status || "pending");
   const isQuote = QUOTE_STATUSES.includes(status);
   const isCancelled = status === "cancelled";
