@@ -2642,6 +2642,42 @@ async function getExecSnapshot(req, res) {
   }
 }
 
+// ---------------- QUOTE ESTIMATOR (admin) ----------------
+
+/**
+ * GET /shipments/:id/similar  (admin)
+ * Past jobs like this one, with what they were charged and cost.
+ */
+async function getSimilarJobs(req, res) {
+  try {
+    const { findSimilarJobs } = require("../utils/similarJobs");
+    const target = await Shipment.findOne({ _id: req.params.id, isDeleted: { $ne: true } })
+      .select("serviceType cargoType mode ports cargo")
+      .lean();
+    if (!target) return res.status(404).json({ message: "Shipment not found" });
+
+    const air = target.serviceType === "air_freight" || /air|documents/i.test(String(target.mode || ""));
+    const candidates = await Shipment.find({
+      _id: { $ne: target._id },
+      isDeleted: { $ne: true },
+      status: { $in: ["pending", "booked", "at_origin_yard", "loaded", "sailed", "arrived", "cleared", "delivered"] },
+      ...(air
+        ? { $or: [{ serviceType: "air_freight" }, { mode: { $in: ["Air", "Documents"] } }] }
+        : { serviceType: { $ne: "air_freight" }, mode: { $nin: ["Air", "Documents"] } }),
+    })
+      .select("+finance referenceNo serviceType cargoType mode ports cargo quote.total quote.currency charges paymentStatus createdAt bookedAt customer shipper.name")
+      .populate("customer", "fullname")
+      .sort({ createdAt: -1 })
+      .limit(400)
+      .lean();
+
+    return res.status(200).json(findSimilarJobs(target, candidates));
+  } catch (err) {
+    console.error("Similar jobs error:", err);
+    return res.status(500).json({ message: "Failed to find similar jobs" });
+  }
+}
+
 // ---------------- SHIPPERS USED BEFORE (admin) ----------------
 
 /**
@@ -3001,6 +3037,7 @@ module.exports = {
   updateFinance,
   updateCustomsDocs,
   listShippers,
+  getSimilarJobs,
   getShipmentReport,
   getShipmentReportPdf,
 

@@ -21,6 +21,7 @@ const {
   updateFinance,
   updateCustomsDocs,
   listShippers,
+  getSimilarJobs,
   getShipmentReport,
   getShipmentReportPdf,
   respondToQuote,
@@ -336,6 +337,19 @@ router.get(
   handleValidation,
   getFinance,
 );
+/**
+ * @route   GET /shipments/:id/similar
+ * @desc    Quote estimator: similar past jobs, prices and costs (admin only)
+ */
+router.get(
+  "/:id/similar",
+  requireAuth,
+  requireRole("admin"),
+  validateObjectIdParam("id"),
+  handleValidation,
+  getSimilarJobs,
+);
+
 /**
  * @route   PUT /shipments/:id/customs-docs
  * @desc    Commercial invoice + packing list figures and cross-check (admin only)

@@ -5,6 +5,7 @@ import DuplicateBookingPanel from "../components/DuplicateBookingPanel";
 import BookingOpsPanel from "../components/BookingOpsPanel";
 import JobMoneyPanel from "../components/JobMoneyPanel";
 import CustomsDocsPanel from "../components/CustomsDocsPanel";
+import SimilarJobsPanel from "../components/SimilarJobsPanel";
 import ShipmentProgressPanel from "../components/ShipmentProgressPanel";
 import PortPicker from "../components/PortPicker";
 
@@ -898,6 +899,26 @@ const Shipment = () => {
     });
   };
 
+  // From the price guide: drop the suggested price in as a quote line
+  // (fills the first line if it's still blank)
+  const addGuidePriceLine = (price) => {
+    const line = {
+      code: "FREIGHT",
+      label: isAir ? "Air freight, customs clearance & delivery" : "Freight & clearance",
+      qty: 1,
+      unitPrice: price,
+      amount: price,
+      taxRate: 0,
+    };
+    setQuoteForm((prev) => {
+      const items = Array.isArray(prev.lineItems) ? [...prev.lineItems] : [];
+      const blank = (li) => !String(li?.label || "").trim() && !Number(li?.unitPrice) && !Number(li?.amount);
+      if (items.length && blank(items[0])) items[0] = line;
+      else items.push(line);
+      return { ...prev, lineItems: items };
+    });
+  };
+
   const addQuoteItem = () => {
     setQuoteForm((prev) => ({
       ...prev,
@@ -1748,6 +1769,8 @@ const Shipment = () => {
             >
               <div id="quote-anchor" />
 
+              <SimilarJobsPanel shipmentId={shipment._id} onUsePrice={addGuidePriceLine} />
+
               {quoteError ? (
                 <p className="text-[11px] text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded-md">
                   {quoteError}
@@ -2051,6 +2074,8 @@ const Shipment = () => {
               }
             >
               <div id="quote-anchor" />
+
+              <SimilarJobsPanel shipmentId={shipment._id} onUsePrice={addGuidePriceLine} />
 
               {quoteError ? (
                 <p className="text-[11px] text-red-600 bg-red-50 border border-red-200 px-3 py-2 rounded-md">
