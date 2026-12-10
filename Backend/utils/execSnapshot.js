@@ -4,6 +4,7 @@
 
 const { buildOpsDashboard } = require("./opsDashboard");
 const { priceGBP, jobMoney, bookedDate } = require("./jobMoney");
+const { supplierPaymentsDue } = require("./supplierDue");
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -41,7 +42,7 @@ const monthStart = (y, m) => new Date(y, m, 1).getTime();
  * @param {Date} now
  * @param {object} targets { monthlyRevenueGBP, quoteTurnaroundHours, conversionPct }
  */
-function buildExecSnapshot(shipments, now = new Date(), targets = {}) {
+function buildExecSnapshot(shipments, now = new Date(), targets = {}, suppliers = []) {
   const t = now.getTime();
   const tg = { ...DEFAULT_TARGETS, ...Object.fromEntries(Object.entries(targets || {}).filter(([, v]) => Number.isFinite(Number(v)))) };
   for (const k of Object.keys(tg)) tg[k] = Number(tg[k]);
@@ -110,6 +111,9 @@ function buildExecSnapshot(shipments, now = new Date(), targets = {}) {
     // Cash we've paid suppliers on jobs the customer hasn't paid for yet
     outAheadGBP: Math.round(live.reduce((sum, s) => sum + jobMoney(s).outAheadGBP, 0)),
     outAheadJobs: live.filter((s) => jobMoney(s).outAheadGBP > 0).length,
+    // Supplier costs that must be paid now (milestone reached, not marked paid)
+    suppliersDueGBP: Math.round(supplierPaymentsDue(live, suppliers, now).reduce((n, d) => n + d.amountGBP, 0)),
+    suppliersDueCount: supplierPaymentsDue(live, suppliers, now).length,
     over30Days: owedJobs.filter((r) => t - r.since > 30 * DAY).length,
     oldest: oldest
       ? {

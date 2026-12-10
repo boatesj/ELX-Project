@@ -7,6 +7,11 @@ import { authRequest } from "../requestMethods";
 
 const GROUPS = [
   { kind: "cutoff", title: "Customer cut-offs", hint: "Paperwork or the loaded box due from the customer within 48 hours, or late." },
+  {
+    kind: "supplier",
+    title: "Suppliers to pay",
+    hint: "Unpaid supplier costs that are now due: airfreight before they act, sea agents before the final BL, customs before goods release. Tick the cost as paid in Job money.",
+  },
   { kind: "payment", title: "Payments to chase", hint: "Cargo has shipped and the job isn't paid in full." },
   { kind: "quote", title: "Quotes to follow up", hint: "Quote sent 3+ days ago with no answer." },
 ];
@@ -147,14 +152,18 @@ export default function Reminders() {
                       <p className="text-xs text-gray-700">
                         {r.title} <span className="text-gray-500">– {r.detail}</span>
                       </p>
-                      {!r.phone ? <p className="text-[11px] text-amber-700">No WhatsApp number on file – WhatsApp will ask who to send it to.</p> : null}
-                      <button
-                        type="button"
-                        onClick={() => setOpen((o) => ({ ...o, [r.key]: !o[r.key] }))}
-                        className="text-[11px] text-gray-500 underline mt-0.5"
-                      >
-                        {open[r.key] ? "Hide message" : "Show message"}
-                      </button>
+                      {r.kind !== "supplier" && !r.phone ? (
+                        <p className="text-[11px] text-amber-700">No WhatsApp number on file – WhatsApp will ask who to send it to.</p>
+                      ) : null}
+                      {r.message ? (
+                        <button
+                          type="button"
+                          onClick={() => setOpen((o) => ({ ...o, [r.key]: !o[r.key] }))}
+                          className="text-[11px] text-gray-500 underline mt-0.5"
+                        >
+                          {open[r.key] ? "Hide message" : "Show message"}
+                        </button>
+                      ) : null}
                       {open[r.key] ? (
                         <pre className="mt-1 whitespace-pre-wrap text-[11px] text-gray-700 bg-slate-50 border border-slate-200 rounded-md p-2 font-sans">
                           {r.message}
@@ -162,14 +171,24 @@ export default function Reminders() {
                       ) : null}
                     </div>
                     <div className="flex flex-wrap gap-1.5 shrink-0">
-                      <button
-                        type="button"
-                        disabled={busy === r.key}
-                        onClick={() => sendWhatsApp(r)}
-                        className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[#15803D] text-white hover:brightness-110 disabled:opacity-50"
-                      >
-                        Send WhatsApp
-                      </button>
+                      {r.kind === "supplier" ? (
+                        <Link
+                          to={`/shipments/${r.shipmentId}`}
+                          className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[#1A2930] text-white hover:bg-[#FFA500]"
+                          title="Open the shipment and tick the cost as paid in Job money"
+                        >
+                          Open Job money
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busy === r.key}
+                          onClick={() => sendWhatsApp(r)}
+                          className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[#15803D] text-white hover:brightness-110 disabled:opacity-50"
+                        >
+                          Send WhatsApp
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={busy === r.key}

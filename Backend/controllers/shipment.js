@@ -2447,6 +2447,12 @@ async function updateOps(req, res) {
       if (body[f] !== undefined) next[f] = String(body[f] ?? "").trim();
     }
 
+    if (body.agentId !== undefined) {
+      if (body.agentId === null || body.agentId === "") next.agent = undefined;
+      else if (!mongoose.isValidObjectId(body.agentId)) return res.status(400).json({ message: "Invalid booking agent" });
+      else next.agent = body.agentId;
+    }
+
     if (body.boxOnly !== undefined) {
       next.boxOnly =
         body.boxOnly === null || body.boxOnly === ""
@@ -2630,14 +2636,15 @@ async function getExecSnapshot(req, res) {
         ],
       })
         .select(
-          "+finance referenceNo status mode serviceType createdAt bookedAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges paymentStatus ops.deadlines customsDocs trackingEvents.date customer",
+          "+finance referenceNo status mode serviceType createdAt bookedAt updatedAt shippingDate pickup.date eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges paymentStatus ops.deadlines customsDocs trackingEvents.date customer",
         )
         .populate("customer", "fullname taxIds.tin")
         .lean(),
       Setting.findOne().select("targets").lean(),
     ]);
+    const suppliers = await require("../models/Supplier").find({}).select("name nameKey paymentTerm").lean();
 
-    return res.status(200).json(buildExecSnapshot(shipments, new Date(), settings?.targets || {}));
+    return res.status(200).json(buildExecSnapshot(shipments, new Date(), settings?.targets || {}, suppliers));
   } catch (err) {
     console.error("Exec snapshot error:", err);
     return res.status(500).json({ message: "Failed to build snapshot", error: err.message });
@@ -2972,6 +2979,7 @@ async function updateFinance(req, res) {
           paidAt: paidAt || undefined,
         };
         if (c?._id && mongoose.isValidObjectId(c._id)) item._id = c._id;
+        if (c?.supplierId && mongoose.isValidObjectId(c.supplierId)) item.supplierId = c.supplierId;
         costs.push(item);
       }
       next.costs = costs;

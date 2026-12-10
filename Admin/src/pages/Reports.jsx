@@ -308,6 +308,37 @@ export default function Reports() {
             </div>
           </section>
 
+          {report.bySupplier?.length ? (
+            <section className={card}>
+              <h2 className="px-4 pt-3 text-xs font-semibold uppercase tracking-[0.18em] text-gray-500">By supplier</h2>
+              <p className="px-4 text-[11px] text-gray-500">What each supplier charged on these jobs – useful when negotiating rates.</p>
+              <div className="overflow-x-auto">
+                <table className="w-full mt-2">
+                  <thead className="bg-slate-50 text-left">
+                    <tr>
+                      <th className={th}>Supplier</th>
+                      <th className={`${th} text-right`}>Jobs</th>
+                      <th className={`${th} text-right`}>Costs</th>
+                      <th className={`${th} text-right`}>Paid</th>
+                      <th className={`${th} text-right`}>Unpaid</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {report.bySupplier.map((g) => (
+                      <tr key={g.key} className="border-t border-slate-100">
+                        <td className={`${td} font-semibold`}>{g.label}</td>
+                        <td className={`${td} text-right`}>{g.jobs}</td>
+                        <td className={`${td} text-right`}>{gbp(g.costGBP)}</td>
+                        <td className={`${td} text-right`}>{gbp(g.paidGBP)}</td>
+                        <td className={`${td} text-right ${g.unpaidGBP ? "text-amber-700" : ""}`}>{g.unpaidGBP ? gbp(g.unpaidGBP) : "—"}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          ) : null}
+
           <section className={card}>
             <h2 className="px-4 pt-3 text-xs font-semibold uppercase tracking-[0.18em] text-gray-500">Jobs</h2>
             <div className="overflow-x-auto">

@@ -4,6 +4,7 @@ const Setting = require("../models/Setting");
 const { buildReminders, buildDigestEmail } = require("../utils/reminders");
 const { dispatchMail } = require("../utils/dispatchMail");
 const { londonParts } = require("../utils/bookingOps");
+const Supplier = require("../models/Supplier");
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -23,10 +24,11 @@ async function loadCandidates() {
     $or: [
       { status: { $nin: ["delivered"] } },
       { paymentStatus: { $ne: "paid" }, updatedAt: { $gte: since } },
+      { "finance.costs": { $elemMatch: { paidAt: null } }, updatedAt: { $gte: since } },
     ],
   })
     .select(
-      "+finance referenceNo status paymentStatus shippingDate updatedAt createdAt quote.sentAt quote.total quote.currency charges ops.deadlines ops.boxOnly shipper.name shipper.phone customer",
+      "+finance referenceNo status paymentStatus serviceType mode pickup.date shippingDate updatedAt createdAt quote.sentAt quote.total quote.currency charges ops.deadlines ops.boxOnly shipper.name shipper.phone customer",
     )
     .populate("customer", "fullname phone email accountType contactPerson")
     .lean();
@@ -34,8 +36,12 @@ async function loadCandidates() {
 
 /** Today's reminders (shared by the page and the morning email). */
 async function currentReminders(now = new Date()) {
-  const [shipments, done] = await Promise.all([loadCandidates(), doneKeySet(now)]);
-  return buildReminders(shipments, now, done);
+  const [shipments, done, suppliers] = await Promise.all([
+    loadCandidates(),
+    doneKeySet(now),
+    Supplier.find({}).select("name nameKey paymentTerm phone").lean(),
+  ]);
+  return buildReminders(shipments, now, done, suppliers);
 }
 
 /** GET /admin/reminders */
@@ -61,7 +67,7 @@ async function listReminders(req, res) {
 async function markReminder(req, res) {
   try {
     const { key, action, days } = req.body || {};
-    if (!key || !/^[a-f0-9]{24}:(cutoff|payment|quote):/.test(String(key))) {
+    if (!key || !/^[a-f0-9]{24}:(cutoff|payment|quote|supplier):/.test(String(key))) {
       return res.status(400).json({ message: "Unknown reminder" });
     }
     if (!["sent", "done", "snoozed"].includes(action)) return res.status(400).json({ message: "Unknown action" });

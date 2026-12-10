@@ -135,6 +135,7 @@ const DeadlineSchema = new mongoose.Schema(
 const OpsSchema = new mongoose.Schema(
   {
     agentBookingRef: { type: String, trim: true, default: "" }, // e.g. S00125773
+    agent: { type: mongoose.Schema.Types.ObjectId, ref: "Supplier" }, // booking agent
     carrier: { type: String, trim: true, default: "" }, // e.g. Hapag Lloyd
     boxOnly: { type: Boolean }, // true = box only, false = haulage, unset = unknown
     requestedAt: { type: Date }, // when the empty box is delivered
@@ -152,6 +153,7 @@ const CostLineSchema = new mongoose.Schema(
   {
     category: { type: String, enum: COST_CATEGORY_VALUES, default: "other" },
     supplier: { type: String, trim: true, default: "" }, // e.g. airfreight company, Ghana customs agent
+    supplierId: { type: mongoose.Schema.Types.ObjectId, ref: "Supplier" }, // when picked from Suppliers
     description: { type: String, trim: true, default: "" },
     quotedGBP: { type: Number, min: 0 }, // supplier's quote
     amountGBP: { type: Number, min: 0 }, // what was actually charged
