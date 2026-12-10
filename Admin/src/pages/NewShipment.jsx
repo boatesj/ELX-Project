@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { authRequest } from "../requestMethods";
 import CustomerPicker from "../components/CustomerPicker";
+import PortPicker from "../components/PortPicker";
 
 const SERVICE_TYPE_OPTIONS = [
   { value: "sea_freight", label: "Sea freight" },
@@ -385,11 +386,11 @@ const NewShipment = () => {
                   <label className="text-xs font-medium text-gray-700">
                     Origin
                   </label>
-                  <input
-                    type="text"
+                  <PortPicker
                     value={form.origin}
-                    onChange={handleChange("origin")}
-                    className="border border-gray-300 rounded px-3 py-2 text-sm"
+                    onChange={(v) => setForm((prev) => ({ ...prev, origin: v }))}
+                    isAir={form.serviceType === "air_freight"}
+                    direction="origin"
                     placeholder={
                       form.serviceType === "sea_freight"
                         ? "Southampton, UK"
@@ -401,11 +402,11 @@ const NewShipment = () => {
                   <label className="text-xs font-medium text-gray-700">
                     Destination
                   </label>
-                  <input
-                    type="text"
+                  <PortPicker
                     value={form.destination}
-                    onChange={handleChange("destination")}
-                    className="border border-gray-300 rounded px-3 py-2 text-sm"
+                    onChange={(v) => setForm((prev) => ({ ...prev, destination: v }))}
+                    isAir={form.serviceType === "air_freight"}
+                    direction="destination"
                     placeholder={
                       form.serviceType === "sea_freight"
                         ? "Tema, Ghana"

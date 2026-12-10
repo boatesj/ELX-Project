@@ -1101,7 +1101,17 @@ async function updateShipment(req, res) {
         delivered: "Shipment Delivered",
         cancelled: "Shipment Cancelled",
       };
-      const label = STATUS_LABELS[updates.status];
+      // Air shipments: no vessels or yards
+      const AIR_STATUS_LABELS = {
+        at_origin_yard: "Cargo Received at Origin Airport",
+        loaded: "Cargo Loaded on Aircraft",
+        sailed: "Flight Departed",
+        arrived: "Shipment Landed at Destination",
+      };
+      const isAir =
+        shipment.serviceType === "air_freight" || /air/i.test(String(shipment.mode || ""));
+      const label =
+        (isAir && AIR_STATUS_LABELS[updates.status]) || STATUS_LABELS[updates.status];
       const toEmail = shipment.shipper?.email;
       if (label && toEmail) {
         const ref = shipment.referenceNo || shipment._id;

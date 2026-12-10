@@ -24,6 +24,12 @@ const PortSchema = new mongoose.Schema(
       enum: ["origin", "destination", "both"],
       default: "both",
     },
+    // Seaport or airport – lets booking forms show the right list per mode
+    kind: {
+      type: String,
+      enum: ["seaport", "airport", "both"],
+      default: "both",
+    },
     isActive: {
       type: Boolean,
       default: true,
