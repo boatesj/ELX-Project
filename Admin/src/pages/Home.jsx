@@ -441,6 +441,15 @@ export default function Home() {
                     {gbp(d.owed.oldest.valueGBP)} · {d.owed.oldest.days} days
                   </p>
                 ) : null}
+                {d.owed.suppliersDueGBP ? (
+                  <div className="mt-3">
+                    <Link to="/reminders" className="hover:opacity-80">
+                      <Status tone="warning">
+                        {gbp(d.owed.suppliersDueGBP)} due to suppliers now ({plural(d.owed.suppliersDueCount, "cost")})
+                      </Status>
+                    </Link>
+                  </div>
+                ) : null}
                 {d.owed.outAheadGBP ? (
                   <div className="mt-3">
                     <Status tone="warning">

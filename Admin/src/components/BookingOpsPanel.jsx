@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { authRequest } from "../requestMethods";
 
 const DEADLINE_TYPES = [
@@ -50,6 +50,7 @@ function fromShipment(shipment) {
   const ops = shipment?.ops || {};
   return {
     carrier: ops.carrier || "",
+    agentId: ops.agent ? String(ops.agent) : "",
     agentBookingRef: ops.agentBookingRef || "",
     blNumber: ops.blNumber || "",
     boxOnly:
@@ -82,6 +83,19 @@ function BookingOpsPanel({ shipment }) {
   const [copied, setCopied] = useState(false);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
+
+  // Booking agents from Suppliers
+  const [agents, setAgents] = useState([]);
+  useEffect(() => {
+    let alive = true;
+    authRequest
+      .get("/suppliers", { params: { type: "booking_agent" } })
+      .then((res) => alive && Array.isArray(res.data) && setAgents(res.data))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const dirty = useMemo(() => JSON.stringify(form) !== saved, [form, saved]);
 
@@ -157,8 +171,12 @@ function BookingOpsPanel({ shipment }) {
         throw new Error(`Deadline ${missing + 1}: please set the date and time.`);
       }
 
+      const agent = agents.find((a) => String(a._id) === form.agentId);
       const payload = {
         carrier: form.carrier,
+        agentId: form.agentId || null,
+        // The agent's own buffer decides when we need things from the customer
+        ...(agent && agent.cutoffBufferHours != null ? { customerBufferHours: agent.cutoffBufferHours } : {}),
         agentBookingRef: form.agentBookingRef,
         blNumber: form.blNumber,
         boxOnly:
@@ -259,6 +277,18 @@ function BookingOpsPanel({ shipment }) {
         <div className="px-4 pb-4 pt-3 space-y-4">
           {/* Booking details */}
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+            <label className="text-xs font-medium text-gray-700">
+              Booking agent
+              <select className={`${inputCls} mt-1`} value={form.agentId} onChange={setField("agentId")}>
+                <option value="">{agents.length ? "— choose —" : "Add agents under Suppliers"}</option>
+                {agents.map((a) => (
+                  <option key={a._id} value={a._id}>
+                    {a.name}
+                    {a.cutoffBufferHours != null ? ` (${a.cutoffBufferHours}h buffer)` : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="text-xs font-medium text-gray-700">
               Carrier
               <input

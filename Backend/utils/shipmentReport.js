@@ -3,7 +3,7 @@
 // costs, margin and payments, grouped by customer and by route.
 // Pure function - the controller does the DB query.
 
-const { jobMoney, bookedDate } = require("./jobMoney");
+const { jobMoney, bookedDate, costLineGBP, COST_CATEGORIES } = require("./jobMoney");
 
 const BOOKED_OR_LATER = ["pending", "booked", "at_origin_yard", "loaded", "sailed", "arrived", "cleared", "delivered"];
 
@@ -73,7 +73,30 @@ function buildShipmentReport(shipments, { from, to }) {
       destination: s.ports?.destinationPort || "—",
       packages: packagesSummary(s),
       money: jobMoney(s),
+      costs: s.finance?.costs || [],
     }));
+
+  // What each supplier was paid / is owed on these jobs
+  const catLabel = Object.fromEntries(COST_CATEGORIES.map((c) => [c.value, c.label]));
+  const supMap = new Map();
+  for (const j of jobs) {
+    for (const c of j.costs) {
+      const amount = costLineGBP(c);
+      if (!(amount > 0)) continue;
+      const name = String(c.supplier || "").trim() || `Unnamed (${catLabel[c.category] || "other"})`;
+      const key = name.toLowerCase();
+      const row = supMap.get(key) || { key, label: name, jobIds: new Set(), costGBP: 0, paidGBP: 0, unpaidGBP: 0 };
+      row.jobIds.add(j.id);
+      row.costGBP += amount;
+      if (c.paidAt) row.paidGBP += amount;
+      else row.unpaidGBP += amount;
+      supMap.set(key, row);
+    }
+  }
+  const bySupplier = [...supMap.values()]
+    .map(({ jobIds, ...r }) => ({ ...r, jobs: jobIds.size, costGBP: round2(r.costGBP), paidGBP: round2(r.paidGBP), unpaidGBP: round2(r.unpaidGBP) }))
+    .sort((a, b) => b.costGBP - a.costGBP);
+  for (const j of jobs) delete j.costs;
 
   // Cash actually received in the period (payments can relate to older jobs)
   let cashInGBP = 0;
@@ -133,6 +156,7 @@ function buildShipmentReport(shipments, { from, to }) {
     summary,
     byCustomer,
     byRoute,
+    bySupplier,
     jobs,
   };
 }

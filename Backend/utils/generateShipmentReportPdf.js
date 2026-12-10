@@ -220,6 +220,25 @@ function generateShipmentReportPdf(report, settings = {}, opts = {}) {
     );
 
     table(
+      "By supplier",
+      [
+        { key: "label", label: "SUPPLIER", w: 330, bold: true },
+        { key: "jobs", label: "JOBS", w: 50, align: "right" },
+        { key: "cost", label: "COSTS", w: 100, align: "right" },
+        { key: "paid", label: "PAID", w: 100, align: "right" },
+        { key: "unpaid", label: "UNPAID", w: 100, align: "right" },
+      ],
+      (report.bySupplier || []).map((g) => ({
+        label: g.label,
+        jobs: g.jobs,
+        cost: gbp(g.costGBP),
+        paid: gbp(g.paidGBP),
+        unpaid: g.unpaidGBP ? gbp(g.unpaidGBP) : "—",
+      })),
+      "Costs on jobs booked in the period, by the supplier named in Job money.",
+    );
+
+    table(
       "Jobs",
       [
         { key: "date", label: "BOOKED", w: 62 },

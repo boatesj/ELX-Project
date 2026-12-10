@@ -38,6 +38,7 @@ import Calendar from "./pages/Calendar";
 import Operations from "./pages/Operations";
 import Reports from "./pages/Reports";
 import Reminders from "./pages/Reminders";
+import Suppliers from "./pages/Suppliers";
 import Marketing from "./pages/Marketing";
 import Testimonials from "./pages/Testimonials";
 import QuickLog from "./pages/QuickLog";
@@ -281,6 +282,7 @@ const router = createBrowserRouter([
       { path: "operations", element: <Operations /> },
       { path: "reports", element: <Reports /> },
       { path: "reminders", element: <Reminders /> },
+      { path: "suppliers", element: <Suppliers /> },
       { path: "marketing", element: <Marketing /> },
       { path: "testimonials", element: <Testimonials /> },
       { path: "quicklog", element: <QuickLog /> },

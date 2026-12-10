@@ -6,6 +6,7 @@
 
 const { formatLondon, normaliseWhatsAppPhone } = require("./bookingOps");
 const { jobMoney } = require("./jobMoney");
+const { supplierPaymentsDue } = require("./supplierDue");
 
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
@@ -43,7 +44,7 @@ function whatsappLink(phoneRaw, text) {
  * @param {Set<string>} doneKeys keys already sent/dismissed (and snoozed ones still asleep)
  * @returns {object[]} reminders, most urgent first
  */
-function buildReminders(shipments, now = new Date(), doneKeys = new Set()) {
+function buildReminders(shipments, now = new Date(), doneKeys = new Set(), supplierList = []) {
   const t = now.getTime();
   const out = [];
 
@@ -159,12 +160,41 @@ function buildReminders(shipments, now = new Date(), doneKeys = new Set()) {
     }
   }
 
+  // 4) Suppliers to pay: unpaid cost lines that have reached their milestone.
+  //    Internal - no customer message; staff pay, then tick "Paid" in Job money.
+  for (const d of supplierPaymentsDue(shipments, supplierList, now)) {
+    const s = d.shipment;
+    const cust = s.customer && typeof s.customer === "object" ? s.customer : null;
+    push({
+      shipmentId: String(s._id),
+      referenceNo: s.referenceNo || String(s._id),
+      customer: cust?.fullname || s.shipper?.name || "—",
+      customerId: cust?._id ? String(cust._id) : null,
+      key: `${s._id}:supplier:${d.cost._id || `${d.cost.category}-${d.supplierName}`}`,
+      kind: "supplier",
+      severity: s.status === "delivered" ? "high" : "medium",
+      title: `Pay ${d.supplierName} ${gbp(d.amountGBP)}`,
+      detail: `${d.reason}${d.cost.invoiceRef ? ` · invoice ${d.cost.invoiceRef}` : ""}`,
+      dueAt: new Date(s.updatedAt || now).toISOString(),
+      amountGBP: d.amountGBP,
+      supplier: d.supplierName,
+      message: "",
+      phone: "",
+      url: "",
+    });
+  }
+
   const rank = { critical: 0, high: 1, medium: 2, low: 3 };
   out.sort((a, b) => rank[a.severity] - rank[b.severity] || new Date(a.dueAt) - new Date(b.dueAt));
   return out;
 }
 
-const KIND_LABELS = { cutoff: "Customer cut-offs", payment: "Payments to chase", quote: "Quotes to follow up" };
+const KIND_LABELS = {
+  cutoff: "Customer cut-offs",
+  supplier: "Suppliers to pay",
+  payment: "Payments to chase",
+  quote: "Quotes to follow up",
+};
 
 /** Morning email to staff: what to send today. */
 function buildDigestEmail(reminders, { adminUrl = "https://admin.ellcworth.com", date = new Date() } = {}) {
@@ -191,8 +221,7 @@ function buildDigestEmail(reminders, { adminUrl = "https://admin.ellcworth.com",
         (r) => `<div style="padding:8px 0;border-bottom:1px solid #eee;font-size:13px">
         <strong>${esc(r.customer)}</strong> · ${esc(r.referenceNo)}<br>
         ${esc(r.title)} <span style="color:#6B7280">– ${esc(r.detail)}</span><br>
-        <a href="${esc(r.url)}" style="color:#15803D;font-weight:bold">Send WhatsApp${r.phone ? "" : " (no number on file)"}</a>
-        &nbsp;·&nbsp;<a href="${esc(adminUrl)}/shipments/${esc(r.shipmentId)}" style="color:#1A2930">Open shipment</a></div>`,
+        ${r.url ? `<a href="${esc(r.url)}" style="color:#15803D;font-weight:bold">Send WhatsApp${r.phone ? "" : " (no number on file)"}</a>&nbsp;·&nbsp;` : ""}<a href="${esc(adminUrl)}/shipments/${esc(r.shipmentId)}" style="color:#1A2930">Open shipment</a></div>`,
       )
       .join("")}`,
           )
@@ -207,7 +236,7 @@ function buildDigestEmail(reminders, { adminUrl = "https://admin.ellcworth.com",
     "",
     ...groups.flatMap((g) => [
       `${g.label} (${g.items.length})`,
-      ...g.items.map((r) => `- ${r.customer} · ${r.referenceNo}: ${r.title} (${r.detail})\n  WhatsApp: ${r.url}`),
+      ...g.items.map((r) => `- ${r.customer} · ${r.referenceNo}: ${r.title} (${r.detail})${r.url ? `\n  WhatsApp: ${r.url}` : ""}`),
       "",
     ]),
     `Reminders page: ${adminUrl}/reminders`,

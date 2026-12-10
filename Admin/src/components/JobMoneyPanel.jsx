@@ -119,6 +119,7 @@ export default function JobMoneyPanel({ shipment, onSaved }) {
   const [quoteTotal, setQuoteTotal] = useState(0);
   const [categories, setCategories] = useState(CATEGORY_FALLBACK);
   const [dirty, setDirty] = useState(false);
+  const [suppliers, setSuppliers] = useState([]);
 
   const isAir = shipment?.serviceType === "air_freight" || /air/i.test(String(shipment?.mode || ""));
 
@@ -132,6 +133,12 @@ export default function JobMoneyPanel({ shipment, onSaved }) {
         setQuoteTotal(res.data.quoteTotalGBP || 0);
         if (res.data.costCategories?.length) setCategories(res.data.costCategories);
         if ((res.data.finance?.costs || []).length || (res.data.finance?.payments || []).length) setOpen(true);
+        try {
+          const sup = await authRequest.get("/suppliers");
+          if (alive && Array.isArray(sup.data)) setSuppliers(sup.data);
+        } catch {
+          /* Suppliers list is optional - free text still works */
+        }
       } catch (err) {
         if (alive) setError(err.response?.data?.message || "Could not load job money.");
       } finally {
@@ -171,10 +178,43 @@ export default function JobMoneyPanel({ shipment, onSaved }) {
   const setCost = (key, patch) => set({ costs: form.costs.map((c) => (c.key === key ? { ...c, ...patch } : c)) });
   const setPayment = (key, patch) => set({ payments: form.payments.map((p) => (p.key === key ? { ...p, ...patch } : p)) });
 
+  // Which supplier type normally does each cost, by service
+  const typeFor = (category) =>
+    category === "customs" || category === "delivery"
+      ? "customs_agent"
+      : isAir
+        ? "airfreight"
+        : "booking_agent";
+  const usualSupplier = (category) => {
+    const t = typeFor(category);
+    // A sea job's own booking agent wins over the usual one
+    if (t === "booking_agent" && shipment?.ops?.agent) {
+      const own = suppliers.find((x) => String(x._id) === String(shipment.ops.agent));
+      if (own) return own;
+    }
+    return suppliers.find((x) => x.type === t && x.isDefault) || null;
+  };
+
   const addPreset = () => {
     const preset = isAir ? AIR_PRESET : SEA_PRESET;
     const have = new Set(form.costs.map((c) => c.category));
-    set({ costs: [...form.costs, ...preset.filter((p) => !have.has(p.category)).map((p) => blankCost(p))] });
+    set({
+      costs: [
+        ...form.costs,
+        ...preset
+          .filter((p) => !have.has(p.category))
+          .map((p) => {
+            const sup = usualSupplier(p.category);
+            return blankCost({ ...p, ...(sup ? { supplier: sup.name, supplierId: sup._id } : {}) });
+          }),
+      ],
+    });
+  };
+
+  // Typing a name that matches a saved supplier links it; anything else stays free text
+  const setSupplierName = (key, name) => {
+    const match = suppliers.find((x) => x.name.trim().toLowerCase() === name.trim().toLowerCase());
+    setCost(key, { supplier: name, supplierId: match ? match._id : undefined });
   };
 
   const save = async () => {
@@ -308,7 +348,13 @@ export default function JobMoneyPanel({ shipment, onSaved }) {
                         </label>
                         <label className="col-span-2 md:col-span-3">
                           <span className={labelCls}>Supplier</span>
-                          <input value={c.supplier} onChange={(e) => setCost(c.key, { supplier: e.target.value })} className={inputCls} placeholder="e.g. airfreight company" />
+                          <input
+                            value={c.supplier}
+                            onChange={(e) => setSupplierName(c.key, e.target.value)}
+                            list="elx-suppliers"
+                            className={`${inputCls} ${c.supplierId ? "border-emerald-400" : ""}`}
+                            placeholder="Pick or type a supplier"
+                          />
                         </label>
                         <label className="col-span-2 md:col-span-4">
                           <span className={labelCls}>Description</span>
@@ -389,6 +435,12 @@ export default function JobMoneyPanel({ shipment, onSaved }) {
               </p>
             )}
           </section>
+
+          <datalist id="elx-suppliers">
+            {suppliers.map((x) => (
+              <option key={x._id} value={x.name} />
+            ))}
+          </datalist>
 
           {/* Payments */}
           <section>

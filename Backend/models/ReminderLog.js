@@ -5,7 +5,7 @@ const ReminderLogSchema = new mongoose.Schema(
   {
     key: { type: String, required: true, unique: true }, // e.g. "<shipmentId>:cutoff:<deadlineId>:24h"
     shipment: { type: mongoose.Schema.Types.ObjectId, ref: "Shipment", index: true },
-    kind: { type: String, enum: ["cutoff", "payment", "quote"], required: true },
+    kind: { type: String, enum: ["cutoff", "payment", "quote", "supplier"], required: true },
     action: { type: String, enum: ["sent", "done", "snoozed"], required: true },
     snoozeUntil: { type: Date },
     by: { type: mongoose.Schema.Types.ObjectId, ref: "User" },

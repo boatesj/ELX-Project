@@ -13,6 +13,7 @@ import {
   FaTasks,
   FaFileInvoiceDollar,
   FaBell,
+  FaHandshake,
   FaEnvelope,
   FaStar,
   FaAddressBook,
@@ -103,6 +104,17 @@ function Menu({ onNavigate }) {
             >
               <FaBell className="text-[18px]" />
               <span>Reminders</span>
+            </NavLink>
+          </li>
+
+          <li>
+            <NavLink
+              to="/suppliers"
+              className={linkClass}
+              onClick={handleNavClick}
+            >
+              <FaHandshake className="text-[18px]" />
+              <span>Suppliers</span>
             </NavLink>
           </li>
 
