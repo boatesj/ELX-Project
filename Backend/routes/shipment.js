@@ -15,6 +15,7 @@ const {
   uploadDocument,
   updateStatus,
   getDashboardStats,
+  getOpsDashboard,
   respondToQuote,
 
   // ✅ NEW quote handlers
@@ -105,6 +106,13 @@ router.post(
  * @access  Admin
  */
 router.get("/dashboard", requireAuth, requireRole("admin"), getDashboardStats);
+
+/**
+ * @route   GET /shipments/ops-dashboard
+ * @desc    Needs-attention list, pipeline, next 7 days, 30-day KPIs
+ * @access  Admin
+ */
+router.get("/ops-dashboard", requireAuth, requireRole("admin"), getOpsDashboard);
 
 /**
  * @route   GET /shipments/track/:ref

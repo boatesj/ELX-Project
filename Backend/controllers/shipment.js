@@ -2469,6 +2469,38 @@ async function getWhatsAppMessage(req, res) {
   }
 }
 
+// ---------------- OPS DASHBOARD ----------------
+
+/**
+ * GET /shipments/ops-dashboard  (admin)
+ * What needs attention, the pipeline, the next 7 days and 30-day KPIs.
+ */
+async function getOpsDashboard(req, res) {
+  try {
+    const { buildOpsDashboard } = require("../utils/opsDashboard");
+    const since = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+
+    const shipments = await Shipment.find({
+      isDeleted: { $ne: true },
+      $or: [
+        { status: { $nin: ["delivered", "cancelled"] } },
+        { createdAt: { $gte: since } },
+        { updatedAt: { $gte: since } },
+      ],
+    })
+      .select(
+        "referenceNo status mode serviceType channel createdAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency ops.deadlines trackingEvents.date customer",
+      )
+      .populate("customer", "fullname taxIds.tin")
+      .lean();
+
+    return res.status(200).json(buildOpsDashboard(shipments, new Date()));
+  } catch (err) {
+    console.error("Ops dashboard error:", err);
+    return res.status(500).json({ message: "Failed to build dashboard", error: err.message });
+  }
+}
+
 module.exports = {
   createShipment,
   getAllShipments,
@@ -2482,6 +2514,7 @@ module.exports = {
   uploadDocument,
   updateStatus,
   getDashboardStats,
+  getOpsDashboard,
 
   // ✅ Quote
   saveQuote,
