@@ -91,7 +91,8 @@ router.post("/:id/login-link", requireAuth, requireAdmin, async (req, res) => {
   try {
     const mongoose = require("mongoose");
     const User = require("../models/User");
-    const { signLoginLinkToken } = require("../controllers/auth");
+    const LoginLink = require("../models/LoginLink");
+    const { passwordFingerprint } = require("../controllers/auth");
     const { normaliseWhatsAppPhone } = require("../utils/bookingOps");
     const { createLog } = require("../utils/createLog");
 
@@ -109,29 +110,54 @@ router.post("/:id/login-link", requireAuth, requireAdmin, async (req, res) => {
     }
 
     const days = 7;
-    const token = signLoginLinkToken(user, days);
-    const site = (process.env.CLIENT_URL || "https://www.ellcworth.com").replace(/\/$/, "");
-    const url = `${site}/auth/reset-password/${token}`;
     const expiresAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 
+    // Short link (ellcworth.com/s/K7QM-24XP) instead of a long token:
+    // a wall of random characters looks like phishing. Only the newest link works.
+    await LoginLink.updateMany({ user: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
+    let code;
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      code = LoginLink.newCode();
+      try {
+        await LoginLink.create({
+          codeHash: LoginLink.hashCode(code),
+          user: user._id,
+          pv: passwordFingerprint(user.password),
+          expiresAt,
+          createdBy: req.user?.id,
+        });
+        break;
+      } catch (e) {
+        if (e?.code !== 11000 || attempt === 4) throw e; // retry only on a (very unlikely) duplicate code
+      }
+    }
+
+    const site = (process.env.CLIENT_URL || "https://www.ellcworth.com").replace(/\/$/, "");
+    const url = `${site}/s/${LoginLink.displayCode(code)}`;
+    const siteShort = site.replace(/^https?:\/\/(www\.)?/, "");
+
+    // Greet a person: the contact person at a business/institution, first name for individuals
     const fullName = String(user.fullname || "").trim();
-    const name =
-      (user.accountType === "Individual" ? fullName.split(/\s+/)[0] : fullName) || "there";
+    const contactName = String(user.contactPerson?.name || "").trim();
+    const isIndividual = user.accountType === "Individual";
+    const name = (isIndividual ? fullName.split(/\s+/)[0] : contactName.split(/\s+/)[0]) || fullName || "there";
+    const company = !isIndividual && contactName && fullName ? ` for ${fullName}` : "";
     const hasPassword = Boolean(user.password);
 
     const text = [
       `Hi ${name},`,
       "",
       hasPassword
-        ? "Here is a link to set a new password for your Ellcworth Express account."
-        : "Your Ellcworth Express online account is ready. You can use it to track all your shipments with us.",
+        ? `Here is your link to set a new password for your Ellcworth Express account${company}.`
+        : `Your Ellcworth Express account${company} is ready – you can track all your shipments there.`,
       "",
-      `1. ${hasPassword ? "Set your new password" : "Set your password"} here (link valid for ${days} days, one use):`,
+      `Set your password (valid ${days} days, one use):`,
       url,
       "",
-      `2. Then log in at ${site.replace(/^https?:\/\//, "")}/login with your email: ${user.email}`,
+      `Then log in at ${siteShort}/login with: ${user.email}`,
       "",
-      "Any questions, call or text us on 07776 234234.",
+      "We'll never ask for your password or card details by phone or text.",
+      "Questions? Call or text 07776 234234.",
       "Ellcworth Express Ltd",
     ].join("\n");
 
