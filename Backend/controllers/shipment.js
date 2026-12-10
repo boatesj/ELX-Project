@@ -3,6 +3,7 @@ const mongoose = require("mongoose");
 const Shipment = require("../models/Shipment");
 const Prospect = require("../models/Prospect");
 const User = require("../models/User");
+const { statusBlockReason } = require("../utils/customsDocs");
 const path = require("path");
 const { Readable } = require("stream");
 const cloudinary = require("../config/cloudinary");
@@ -227,6 +228,7 @@ function stripInternalForCustomer(shipment) {
     delete clean.ops.agentInvoice; // our costs, never the customer's business
   }
   delete clean.finance; // our costs and margin, never the customer's business
+  delete clean.customsDocs; // internal paperwork check
   return clean;
 }
 
@@ -271,8 +273,9 @@ function sanitizeUpdatesForRole(req, updates) {
     delete clean.bookedAt; // blank = leave as it is
   }
 
-  // Job money has its own admin route (PUT /shipments/:id/finance)
+  // Job money and customs documents have their own admin routes
   delete clean.finance;
+  delete clean.customsDocs;
 
   return clean;
 }
@@ -1057,9 +1060,11 @@ async function getOneShipment(req, res) {
     if (error === "Shipment not found")
       return res.status(404).json({ message: error });
 
-    return res
-      .status(200)
-      .json(isAdmin(req) ? shipment : stripInternalForCustomer(shipment));
+    if (isAdmin(req)) {
+      const { checkCustomsDocs } = require("../utils/customsDocs");
+      return res.status(200).json({ ...shipment, customsDocsCheck: checkCustomsDocs(shipment.customsDocs) });
+    }
+    return res.status(200).json(stripInternalForCustomer(shipment));
   } catch (err) {
     console.error("Error fetching shipment:", err);
     return res.status(500).json({
@@ -1154,6 +1159,10 @@ async function updateShipment(req, res) {
       if (bad) return res.status(400).json({ message: bad });
     }
     const prevStatus = shipment.status;
+    if (updates.status && updates.status !== prevStatus) {
+      const blocked = statusBlockReason(shipment.customsDocs, updates.status);
+      if (blocked) return res.status(409).json({ message: blocked, code: "CUSTOMS_DOCS_MISMATCH" });
+    }
     Object.assign(shipment, updates);
 
     await shipment.save();
@@ -1529,6 +1538,11 @@ async function updateStatus(req, res) {
 
     if (!shipment) {
       return res.status(404).json({ message: "Shipment not found" });
+    }
+
+    if (status !== shipment.status) {
+      const blocked = statusBlockReason(shipment.customsDocs, status);
+      if (blocked) return res.status(409).json({ message: blocked, code: "CUSTOMS_DOCS_MISMATCH" });
     }
 
     shipment.status = status;
@@ -2567,7 +2581,7 @@ async function getOpsDashboard(req, res) {
       ],
     })
       .select(
-        "+finance referenceNo status mode serviceType channel createdAt bookedAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges ops.deadlines trackingEvents.date customer",
+        "+finance referenceNo status mode serviceType channel createdAt bookedAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges ops.deadlines customsDocs trackingEvents.date customer",
       )
       .populate("customer", "fullname taxIds.tin")
       .lean();
@@ -2601,7 +2615,7 @@ async function getExecSnapshot(req, res) {
         ],
       })
         .select(
-          "+finance referenceNo status mode serviceType createdAt bookedAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges paymentStatus ops.deadlines trackingEvents.date customer",
+          "+finance referenceNo status mode serviceType createdAt bookedAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges paymentStatus ops.deadlines customsDocs trackingEvents.date customer",
         )
         .populate("customer", "fullname taxIds.tin")
         .lean(),
@@ -2612,6 +2626,101 @@ async function getExecSnapshot(req, res) {
   } catch (err) {
     console.error("Exec snapshot error:", err);
     return res.status(500).json({ message: "Failed to build snapshot", error: err.message });
+  }
+}
+
+// ---------------- CUSTOMS DOCUMENTS (admin) ----------------
+
+const INVOICE_FIELDS = {
+  text: ["number", "currency", "incoterm", "incotermPlace", "commodityCode", "description", "originCountry", "exporterEori", "dimensions", "documentUrl"],
+  number: ["valueAmount", "packageCount", "grossWeightKg", "netWeightKg"],
+  date: ["date"],
+};
+const PACKING_FIELDS = {
+  text: ["number", "invoiceRef", "dimensions", "contents", "documentUrl"],
+  number: ["packageCount", "grossWeightKg", "netWeightKg"],
+  date: ["date"],
+};
+
+/** Clean one document's fields; returns { value } or { error }. */
+function cleanDocFields(input, spec, label) {
+  const out = {};
+  const src = input && typeof input === "object" ? input : {};
+  for (const k of spec.text) {
+    if (src[k] !== undefined) out[k] = String(src[k] ?? "").trim().slice(0, 300);
+  }
+  for (const k of spec.number) {
+    if (src[k] === undefined) continue;
+    if (src[k] === "" || src[k] === null) {
+      out[k] = undefined;
+      continue;
+    }
+    const n = Number(src[k]);
+    if (!Number.isFinite(n) || n < 0) return { error: `${label}: ${k} must be a positive number` };
+    out[k] = n;
+  }
+  for (const k of spec.date) {
+    if (src[k] === undefined) continue;
+    const d = parseOptionalDate(src[k]);
+    if (d === "invalid") return { error: `${label}: invalid date` };
+    out[k] = d || undefined;
+  }
+  return { value: out };
+}
+
+/**
+ * PUT /shipments/:id/customs-docs  (admin)
+ * Body: { invoice?, packingList?, accept?: { note } }
+ * Any edit clears an earlier "accepted" decision unless accept is sent again.
+ */
+async function updateCustomsDocs(req, res) {
+  try {
+    const { checkCustomsDocs, INCOTERMS } = require("../utils/customsDocs");
+    const body = req.body || {};
+    const shipment = await Shipment.findOne({ _id: req.params.id, isDeleted: { $ne: true } });
+    if (!shipment) return res.status(404).json({ message: "Shipment not found" });
+
+    const current =
+      shipment.customsDocs && typeof shipment.customsDocs.toObject === "function"
+        ? shipment.customsDocs.toObject()
+        : shipment.customsDocs || {};
+    const next = { invoice: { ...(current.invoice || {}) }, packingList: { ...(current.packingList || {}) }, review: {} };
+
+    if (body.invoice !== undefined) {
+      const r = cleanDocFields(body.invoice, INVOICE_FIELDS, "Invoice");
+      if (r.error) return res.status(400).json({ message: r.error });
+      if (r.value.incoterm !== undefined) {
+        r.value.incoterm = r.value.incoterm.toUpperCase();
+        if (r.value.incoterm && !INCOTERMS.includes(r.value.incoterm)) {
+          return res.status(400).json({ message: `Unknown Incoterm "${r.value.incoterm}"` });
+        }
+      }
+      if (r.value.currency !== undefined) r.value.currency = (r.value.currency || "GBP").toUpperCase().slice(0, 3);
+      if (r.value.exporterEori !== undefined) r.value.exporterEori = r.value.exporterEori.toUpperCase().replace(/\s+/g, "");
+      Object.assign(next.invoice, r.value);
+    }
+    if (body.packingList !== undefined) {
+      const r = cleanDocFields(body.packingList, PACKING_FIELDS, "Packing list");
+      if (r.error) return res.status(400).json({ message: r.error });
+      Object.assign(next.packingList, r.value);
+    }
+
+    // Accepting differences is a deliberate act on the current figures
+    if (body.accept && typeof body.accept === "object") {
+      const note = String(body.accept.note || "").trim().slice(0, 500);
+      if (!note) return res.status(400).json({ message: "Say why the differences are acceptable." });
+      next.review = { acceptedAt: new Date(), acceptedBy: req.user?.id, note };
+    }
+
+    next.updatedAt = new Date();
+    shipment.customsDocs = next;
+    await shipment.save();
+
+    const saved = shipment.toObject().customsDocs;
+    return res.status(200).json({ customsDocs: saved, check: checkCustomsDocs(saved) });
+  } catch (err) {
+    console.error("Update customs docs error:", err);
+    return res.status(500).json({ message: "Failed to save customs documents", error: err.message });
   }
 }
 
@@ -2832,6 +2941,7 @@ module.exports = {
   getExecSnapshot,
   getFinance,
   updateFinance,
+  updateCustomsDocs,
   getShipmentReport,
   getShipmentReportPdf,
 

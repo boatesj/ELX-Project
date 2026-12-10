@@ -185,6 +185,60 @@ const FinanceSchema = new mongoose.Schema(
   { _id: false },
 );
 
+// ------------------ CUSTOMS DOCUMENTS (commercial invoice vs packing list) ------------------
+const { INCOTERMS } = require("../utils/customsDocs");
+
+const CommercialInvoiceSchema = new mongoose.Schema(
+  {
+    number: { type: String, trim: true, default: "" },
+    date: { type: Date },
+    valueAmount: { type: Number, min: 0 }, // value of goods
+    currency: { type: String, trim: true, uppercase: true, default: "GBP" },
+    incoterm: { type: String, trim: true, uppercase: true, enum: [...INCOTERMS, ""], default: "" },
+    incotermPlace: { type: String, trim: true, default: "" }, // e.g. Kumasi
+    commodityCode: { type: String, trim: true, default: "" }, // e.g. 4907 00 90 00
+    description: { type: String, trim: true, default: "" },
+    originCountry: { type: String, trim: true, default: "" },
+    exporterEori: { type: String, trim: true, uppercase: true, default: "" },
+    packageCount: { type: Number, min: 0 },
+    grossWeightKg: { type: Number, min: 0 },
+    netWeightKg: { type: Number, min: 0 },
+    dimensions: { type: String, trim: true, default: "" }, // "80 x 60 x 87 cm"
+    documentUrl: { type: String, trim: true, default: "" }, // one of shipment.documents
+  },
+  { _id: false },
+);
+
+const PackingListSchema = new mongoose.Schema(
+  {
+    number: { type: String, trim: true, default: "" },
+    date: { type: Date },
+    invoiceRef: { type: String, trim: true, default: "" }, // invoice no. printed on the packing list
+    packageCount: { type: Number, min: 0 },
+    grossWeightKg: { type: Number, min: 0 },
+    netWeightKg: { type: Number, min: 0 },
+    dimensions: { type: String, trim: true, default: "" },
+    contents: { type: String, trim: true, default: "" }, // e.g. "1,000 blank certificates"
+    documentUrl: { type: String, trim: true, default: "" },
+  },
+  { _id: false },
+);
+
+const CustomsDocsSchema = new mongoose.Schema(
+  {
+    invoice: { type: CommercialInvoiceSchema, default: undefined },
+    packingList: { type: PackingListSchema, default: undefined },
+    // Staff decision to go ahead despite differences (cleared on any edit)
+    review: {
+      acceptedAt: { type: Date },
+      acceptedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+      note: { type: String, trim: true, default: "" },
+    },
+    updatedAt: { type: Date },
+  },
+  { _id: false },
+);
+
 // ------------------ MAIN SCHEMA ------------------
 
 const ShipmentSchema = new mongoose.Schema(
@@ -455,6 +509,9 @@ const ShipmentSchema = new mongoose.Schema(
       type: OpsSchema,
       default: undefined,
     },
+
+    // Commercial invoice + packing list figures and their cross-check (admin)
+    customsDocs: { type: CustomsDocsSchema, default: undefined },
 
     // Job money: price, supplier costs, customer payments (admin only)
     finance: {

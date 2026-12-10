@@ -19,6 +19,7 @@ const KIND_LABELS = {
   quote_waiting: "Quotes waiting",
   quote_followup: "Quotes to follow up",
   eta_passed: "Past ETA",
+  docs_mismatch: "Invoice ≠ packing list",
   missing_tin: "Missing Ghana TIN",
   missing_date: "Air bookings without a date",
   missing_deadlines: "Bookings without cut-offs",

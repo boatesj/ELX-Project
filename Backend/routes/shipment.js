@@ -19,6 +19,7 @@ const {
   getExecSnapshot,
   getFinance,
   updateFinance,
+  updateCustomsDocs,
   getShipmentReport,
   getShipmentReportPdf,
   respondToQuote,
@@ -328,6 +329,19 @@ router.get(
   handleValidation,
   getFinance,
 );
+/**
+ * @route   PUT /shipments/:id/customs-docs
+ * @desc    Commercial invoice + packing list figures and cross-check (admin only)
+ */
+router.put(
+  "/:id/customs-docs",
+  requireAuth,
+  requireRole("admin"),
+  validateObjectIdParam("id"),
+  handleValidation,
+  updateCustomsDocs,
+);
+
 router.put(
   "/:id/finance",
   requireAuth,
