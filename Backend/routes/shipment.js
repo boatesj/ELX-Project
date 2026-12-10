@@ -22,6 +22,7 @@ const {
   updateCustomsDocs,
   listShippers,
   getSimilarJobs,
+  changeShipmentCustomer,
   getShipmentReport,
   getShipmentReportPdf,
   respondToQuote,
@@ -337,6 +338,19 @@ router.get(
   handleValidation,
   getFinance,
 );
+/**
+ * @route   PATCH /shipments/:id/customer
+ * @desc    Move a shipment to another customer account, with a reason (admin only)
+ */
+router.patch(
+  "/:id/customer",
+  requireAuth,
+  requireRole("admin"),
+  validateObjectIdParam("id"),
+  handleValidation,
+  changeShipmentCustomer,
+);
+
 /**
  * @route   GET /shipments/:id/similar
  * @desc    Quote estimator: similar past jobs, prices and costs (admin only)
