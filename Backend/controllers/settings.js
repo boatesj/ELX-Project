@@ -23,7 +23,22 @@ async function updateSettings(req, res) {
     "security",
     "notifications",
     "integrations",
+    "targets",
   ];
+
+  // Targets must be plain non-negative numbers
+  if (payload.targets && typeof payload.targets === "object") {
+    const clean = {};
+    for (const key of ["monthlyRevenueGBP", "quoteTurnaroundHours", "conversionPct"]) {
+      if (payload.targets[key] === undefined) continue;
+      const n = Number(payload.targets[key]);
+      if (!Number.isFinite(n) || n < 0) {
+        return res.status(400).json({ message: `Invalid target: ${key}` });
+      }
+      clean[key] = n;
+    }
+    payload.targets = clean;
+  }
 
   for (const k of allowed) {
     if (payload[k] && typeof payload[k] === "object") {

@@ -2525,6 +2525,41 @@ async function getOpsDashboard(req, res) {
   }
 }
 
+/**
+ * Director's snapshot: revenue, money owed, volume, quotes, service, customers.
+ * @route GET /api/v1/shipments/exec-snapshot (admin)
+ */
+async function getExecSnapshot(req, res) {
+  try {
+    const { buildExecSnapshot } = require("../utils/execSnapshot");
+    const Setting = require("../models/Setting");
+    const yearAgo = new Date(Date.now() - 366 * 24 * 60 * 60 * 1000);
+    const recent = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000);
+
+    const [shipments, settings] = await Promise.all([
+      Shipment.find({
+        isDeleted: { $ne: true },
+        $or: [
+          { status: { $nin: ["delivered", "cancelled"] } },
+          { createdAt: { $gte: yearAgo } },
+          { updatedAt: { $gte: recent } },
+        ],
+      })
+        .select(
+          "referenceNo status mode serviceType createdAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges paymentStatus ops.deadlines trackingEvents.date customer",
+        )
+        .populate("customer", "fullname taxIds.tin")
+        .lean(),
+      Setting.findOne().select("targets").lean(),
+    ]);
+
+    return res.status(200).json(buildExecSnapshot(shipments, new Date(), settings?.targets || {}));
+  } catch (err) {
+    console.error("Exec snapshot error:", err);
+    return res.status(500).json({ message: "Failed to build snapshot", error: err.message });
+  }
+}
+
 module.exports = {
   createShipment,
   getAllShipments,
@@ -2539,6 +2574,7 @@ module.exports = {
   updateStatus,
   getDashboardStats,
   getOpsDashboard,
+  getExecSnapshot,
 
   // ✅ Quote
   saveQuote,

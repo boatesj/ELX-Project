@@ -30,6 +30,11 @@ const SettingSchema = new mongoose.Schema(
       overdueHours: { type: Number, default: 48 },
       digestTime: { type: String, default: "08:30" }, // HH:mm
     },
+    targets: {
+      monthlyRevenueGBP: { type: Number, default: 0, min: 0 }, // 0 = not set
+      quoteTurnaroundHours: { type: Number, default: 24, min: 1 },
+      conversionPct: { type: Number, default: 30, min: 1, max: 100 },
+    },
     integrations: {
       googleMapsEnabled: { type: Boolean, default: false },
       paymentsEnabled: { type: Boolean, default: false },

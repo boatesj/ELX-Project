@@ -10,6 +10,7 @@ import {
   FaChartBar,
   FaClipboard,
   FaCalendarAlt,
+  FaTasks,
   FaEnvelope,
   FaStar,
   FaAddressBook,
@@ -79,6 +80,17 @@ function Menu({ onNavigate }) {
           {/* SECTION: OPERATIONS */}
           <li className="px-4 mt-4 mb-1 text-[11px] uppercase tracking-[0.18em] text-gray-400">
             Operations
+          </li>
+
+          <li>
+            <NavLink
+              to="/operations"
+              className={linkClass}
+              onClick={handleNavClick}
+            >
+              <FaTasks className="text-[18px]" />
+              <span>Today's work</span>
+            </NavLink>
           </li>
 
           <li>

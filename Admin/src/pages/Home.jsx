@@ -2,86 +2,227 @@ import { useCallback, useEffect, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { authRequest } from "../requestMethods";
 
+// Director's snapshot: "are we on track this month, and if not, where?"
+// Detail lives one click away (Today's work, Shipments, customer pages).
+
 // ---------------- Formatting ----------------
 
-const DAY = 24 * 60 * 60 * 1000;
+const gbp = (n) => (Number.isFinite(n) ? `£${Math.round(n).toLocaleString("en-GB")}` : "—");
+const gbpShort = (n) => {
+  if (!Number.isFinite(n)) return "—";
+  if (Math.abs(n) >= 1e6) return `£${(n / 1e6).toFixed(1)}M`;
+  if (Math.abs(n) >= 1e4) return `£${Math.round(n / 1e3)}K`;
+  return gbp(n);
+};
+const hours = (h) => (h === null || h === undefined ? "—" : h < 1 ? "<1h" : h >= 48 ? `${Math.round(h / 24)}d` : `${Math.round(h)}h`);
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function relative(iso) {
-  if (!iso) return "";
-  const diff = new Date(iso).getTime() - Date.now();
-  const abs = Math.abs(diff);
-  const h = Math.round(abs / (60 * 60 * 1000));
-  const d = Math.round(abs / DAY);
-  const span = h < 1 ? "under 1h" : h < 48 ? `${h}h` : `${d}d`;
-  return diff < 0 ? `${span} ago` : `in ${span}`;
-}
-
-const fmtWhen = (iso) =>
-  new Date(iso).toLocaleString("en-GB", {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-
-const gbp = (n) =>
-  Number.isFinite(n) ? `£${Math.round(n).toLocaleString("en-GB")}` : "—";
-
-const SEVERITY = {
-  critical: { bar: "bg-red-500", badge: "bg-red-500/20 text-red-200 border-red-400/40", label: "Critical" },
-  high: { bar: "bg-orange-400", badge: "bg-orange-500/15 text-orange-200 border-orange-400/40", label: "High" },
-  medium: { bar: "bg-amber-300/80", badge: "bg-amber-400/10 text-amber-100 border-amber-300/30", label: "Medium" },
-  low: { bar: "bg-slate-500", badge: "bg-white/5 text-slate-300 border-white/10", label: "Low" },
+// Status palette: reserved for state, always paired with an icon and a word.
+const STATUS = {
+  good: { color: "#0aac23", text: "text-[#53c556]", icon: "✓" },
+  warning: { color: "#fbb315", text: "text-[#fbb315]", icon: "!" },
+  critical: { color: "#dc3c3d", text: "text-[#ff7b7b]", icon: "✕" },
+  neutral: { color: "rgba(255,255,255,0.25)", text: "text-white/55", icon: "–" },
 };
 
 // ---------------- Building blocks ----------------
 
-const Card = ({ title, subtitle, right, children, className = "" }) => (
-  <section
-    className={`relative rounded-2xl border border-white/10 bg-gradient-to-b from-[#0E1B20] to-[#0A1418] p-4 sm:p-5 shadow-[0_18px_60px_-28px_rgba(0,0,0,0.8)] ${className}`}
-  >
-    <div className="flex items-start justify-between gap-3 mb-3">
-      <div>
-        <h3 className="text-[15px] font-semibold tracking-wide text-white">{title}</h3>
-        {subtitle ? <p className="mt-0.5 text-[11px] text-white/50">{subtitle}</p> : null}
-      </div>
-      {right}
-    </div>
-    {children}
-  </section>
-);
-
-function Delta({ now, prev, betterWhen = "up", suffix = "", format }) {
-  if (!Number.isFinite(now) || !Number.isFinite(prev)) {
-    return <span className="text-[11px] text-white/40">no data for the previous 30 days</span>;
-  }
-  if (now === prev) {
-    return <span className="text-[11px] text-white/40">same as previous 30 days</span>;
-  }
-  const up = now > prev;
-  const good = betterWhen === "up" ? up : !up;
-  const diff = Math.abs(Math.round((now - prev) * 10) / 10);
+function Status({ tone = "neutral", children }) {
+  const s = STATUS[tone];
   return (
-    <span className={`text-[11px] font-semibold ${good ? "text-emerald-300" : "text-red-300"}`}>
-      {up ? "▲" : "▼"} {format ? format(diff) : diff}
-      {suffix} vs previous 30 days
+    <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${s.text}`}>
+      <span
+        aria-hidden
+        className="grid h-4 w-4 place-items-center rounded-full text-[10px] font-bold text-[#0B1118]"
+        style={{ background: s.color }}
+      >
+        {s.icon}
+      </span>
+      {children}
     </span>
   );
 }
 
-function Kpi({ label, value, hint, children, tone = "default" }) {
-  const toneCls =
-    tone === "bad" ? "border-red-400/40" : tone === "good" ? "border-emerald-400/30" : "border-white/10";
+function Tile({ label, children, action, className = "" }) {
   return (
-    <div className={`rounded-xl border ${toneCls} bg-white/[0.03] p-3.5`}>
-      <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/50">{label}</p>
-      <p className="mt-1.5 text-2xl font-bold text-white">{value}</p>
-      <div className="mt-1 min-h-[16px]">{children}</div>
-      {hint ? <p className="mt-1 text-[10px] text-white/40">{hint}</p> : null}
+    <section
+      className={`flex flex-col rounded-2xl border border-white/10 bg-gradient-to-b from-[#0E1B20] to-[#0A1418] p-4 sm:p-5 shadow-[0_18px_60px_-28px_rgba(0,0,0,0.8)] ${className}`}
+    >
+      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-white/55">{label}</p>
+      <div className="mt-2 flex-1">{children}</div>
+      {action ? (
+        <Link to={action.to} className="mt-3 self-start text-[12px] font-semibold text-[#FFA500] hover:underline">
+          {action.label} →
+        </Link>
+      ) : null}
+    </section>
+  );
+}
+
+const Big = ({ children }) => <p className="text-[30px] leading-none font-semibold text-white">{children}</p>;
+const Line = ({ children }) => <p className="mt-1.5 text-[12px] text-white/60">{children}</p>;
+
+function Change({ now, before, betterWhen = "up", format = (v) => v, period }) {
+  if (!Number.isFinite(now) || !Number.isFinite(before)) return <Line>Nothing to compare with yet</Line>;
+  if (Math.round(now) === Math.round(before)) return <Line>Same as {period}</Line>;
+  const up = now > before;
+  const good = betterWhen === "up" ? up : !up;
+  return (
+    <p className={`mt-1.5 text-[12px] font-semibold ${good ? "text-[#53c556]" : "text-[#ff7b7b]"}`}>
+      {up ? "▲" : "▼"} {format(Math.abs(now - before))} <span className="font-normal text-white/55">vs {period}</span>
+    </p>
+  );
+}
+
+/** Six monthly bars, current month in the accent. Hover shows the value. */
+function MonthBars({ months }) {
+  const max = Math.max(1, ...months.map((m) => m.valueGBP));
+  return (
+    <div className="mt-4">
+      <p className="text-[11px] text-white/50 mb-1.5">Booked value by month</p>
+      <div className="flex items-end gap-1.5 h-[64px]" role="img" aria-label="Booked value, last six months">
+        {months.map((m) => {
+          const h = m.valueGBP > 0 ? Math.max(4, Math.round((m.valueGBP / max) * 64)) : 0;
+          return (
+            <div key={m.label} className="group relative flex-1 h-full flex items-end">
+              <div
+                className="w-full rounded-t-[4px]"
+                style={{ height: h, background: m.current ? "#FFA500" : "rgba(255,255,255,0.22)" }}
+              />
+              <span className="pointer-events-none absolute bottom-full left-1/2 z-10 mb-1 hidden -translate-x-1/2 whitespace-nowrap rounded-md border border-white/10 bg-[#0B1118] px-2 py-1 text-[11px] text-white group-hover:block">
+                {m.label}: {gbp(m.valueGBP)} · {plural(m.bookings, "booking")}
+                {m.current ? " (so far)" : ""}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-1 flex gap-1.5">
+        {months.map((m) => (
+          <span key={m.label} className={`flex-1 text-center text-[10px] ${m.current ? "text-white" : "text-white/40"}`}>
+            {m.label}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
+
+/** Progress to target with a marker for where the month is heading. */
+function TargetMeter({ value, projected, target, dayOfMonth, daysInMonth }) {
+  const scale = Math.max(target, projected, value) * 1.05;
+  const pct = (n) => `${Math.min(100, (n / scale) * 100)}%`;
+  const onPace = projected >= target;
+  const tone = onPace ? "good" : projected >= target * 0.9 ? "warning" : "critical";
+  return (
+    <div className="mt-4">
+      <div className="relative h-2.5 rounded-full bg-white/10">
+        <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: pct(value), background: STATUS[tone].color }} />
+        <div
+          className="absolute -top-1 -bottom-1 w-[2px] bg-white/70"
+          style={{ left: pct(target) }}
+          title={`Target ${gbp(target)}`}
+        />
+        <div
+          className="absolute top-1/2 h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-[#0B1118]"
+          style={{ left: pct(projected), background: "rgba(255,255,255,0.55)" }}
+          title={`Heading for ${gbp(projected)}`}
+        />
+      </div>
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+        <Status tone={tone}>
+          {onPace ? "On course for target" : `Heading for ${gbpShort(projected)} – ${gbpShort(target - projected)} short`}
+        </Status>
+        <span className="text-[11px] text-white/50">
+          Target {gbp(target)} · day {dayOfMonth} of {daysInMonth}
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function TargetsDialog({ targets, onClose, onSaved }) {
+  const [form, setForm] = useState({
+    monthlyRevenueGBP: targets.monthlyRevenueGBP || "",
+    quoteTurnaroundHours: targets.quoteTurnaroundHours || 24,
+    conversionPct: targets.conversionPct || 30,
+  });
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState("");
+
+  const save = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setErr("");
+    try {
+      await authRequest.put("/admin/settings", {
+        targets: {
+          monthlyRevenueGBP: Number(form.monthlyRevenueGBP) || 0,
+          quoteTurnaroundHours: Number(form.quoteTurnaroundHours) || 24,
+          conversionPct: Number(form.conversionPct) || 30,
+        },
+      });
+      onSaved();
+    } catch (e2) {
+      setErr(e2?.response?.data?.message || "Could not save targets.");
+      setSaving(false);
+    }
+  };
+
+  const field = (key, label, suffix, hint) => (
+    <label className="block">
+      <span className="text-[12px] font-semibold text-white/80">{label}</span>
+      <div className="mt-1 flex items-center rounded-xl border border-white/15 bg-white/5 focus-within:border-[#FFA500]/70">
+        {suffix === "£" ? <span className="pl-3 text-white/50">£</span> : null}
+        <input
+          type="number"
+          min="0"
+          inputMode="numeric"
+          value={form[key]}
+          onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))}
+          className="w-full bg-transparent px-3 py-2 text-[14px] text-white outline-none"
+        />
+        {suffix !== "£" ? <span className="pr-3 text-white/50">{suffix}</span> : null}
+      </div>
+      {hint ? <span className="mt-1 block text-[11px] text-white/45">{hint}</span> : null}
+    </label>
+  );
+
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-black/60 p-4" onClick={onClose}>
+      <form
+        onSubmit={save}
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm space-y-4 rounded-2xl border border-white/10 bg-[#0E1B20] p-5"
+      >
+        <h2 className="text-[16px] font-semibold text-white">Targets</h2>
+        {field("monthlyRevenueGBP", "Monthly booked value", "£", "Leave blank to compare with last month only.")}
+        {field("quoteTurnaroundHours", "Quote turnaround", "hours")}
+        {field("conversionPct", "Quotes that become bookings", "%")}
+        {err ? <p className="text-[12px] text-[#ff7b7b]">{err}</p> : null}
+        <div className="flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="rounded-xl border border-white/10 px-3.5 py-2 text-[13px] text-white/80 hover:bg-white/5">
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="rounded-xl bg-[#FFA500] px-3.5 py-2 text-[13px] font-semibold text-[#0B1118] hover:brightness-110 disabled:opacity-50"
+          >
+            {saving ? "Saving…" : "Save targets"}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+const HEALTH = {
+  green: { tone: "good", title: "On track", border: "border-[#0aac23]/40", bg: "bg-[#0aac23]/[0.07]" },
+  amber: { tone: "warning", title: "Watch", border: "border-[#fbb315]/40", bg: "bg-[#fbb315]/[0.06]" },
+  red: { tone: "critical", title: "Act today", border: "border-[#dc3c3d]/50", bg: "bg-[#dc3c3d]/[0.08]" },
+};
+const SEV_TONE = { critical: "critical", high: "critical", medium: "warning", low: "neutral" };
 
 // ---------------- Page ----------------
 
@@ -91,21 +232,20 @@ export default function Home() {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [showAll, setShowAll] = useState(false);
+  const [editTargets, setEditTargets] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
-      const res = await authRequest.get("/shipments/ops-dashboard");
+      const res = await authRequest.get("/shipments/exec-snapshot");
       setData(res.data);
     } catch (err) {
       if (err?.response?.status === 401) {
-        const redirect = encodeURIComponent(location.pathname + location.search);
-        navigate(`/login?redirect=${redirect}`, { replace: true });
+        navigate(`/login?redirect=${encodeURIComponent(location.pathname + location.search)}`, { replace: true });
         return;
       }
-      setError(err?.response?.data?.message || "Could not load the dashboard.");
+      setError(err?.response?.data?.message || "Could not load the snapshot.");
     } finally {
       setLoading(false);
     }
@@ -115,11 +255,10 @@ export default function Home() {
     load();
   }, [load]);
 
-  const attention = data?.attention || [];
-  const shown = showAll ? attention : attention.slice(0, 8);
-  const cur = data?.kpis?.current || {};
-  const prev = data?.kpis?.previous || {};
-  const turnaround = cur.medianQuoteHours;
+  const d = data;
+  const health = d ? HEALTH[d.health.state] : null;
+  const urgent = d ? d.health.critical + d.health.high : 0;
+  const totalIssues = d ? d.health.byKind.reduce((s, k) => s + k.count, 0) : 0;
 
   return (
     <div className="min-h-[calc(100dvh-64px)] bg-[#0B1118] px-3 sm:px-6 py-5 sm:py-7">
@@ -127,39 +266,36 @@ export default function Home() {
         {/* Header */}
         <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
           <div>
-            <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#FFA500]">Operations</p>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#FFA500]">State of affairs</p>
             <h1 className="text-xl sm:text-2xl font-semibold text-white">
-              {new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}
+              {new Date().toLocaleDateString("en-GB", { month: "long", year: "numeric" })}
             </h1>
             <p className="text-[12px] text-white/55 mt-0.5">
-              {loading && !data
-                ? "Loading…"
-                : data
-                  ? `${data.summary.open} open booking${data.summary.open === 1 ? "" : "s"} · ${
-                      data.summary.critical + data.summary.high
-                    } urgent item${data.summary.critical + data.summary.high === 1 ? "" : "s"}`
+              {d
+                ? `Day ${d.revenue.dayOfMonth} of ${d.revenue.daysInMonth} · updated ${new Date(d.asOf).toLocaleTimeString("en-GB", {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}`
+                : loading
+                  ? "Loading…"
                   : ""}
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <Link
-              to="/newshipment"
+              to="/operations"
               className="rounded-xl bg-[#FFA500] px-3.5 py-2 text-[13px] font-semibold text-[#0B1118] hover:brightness-110"
             >
-              + New booking
+              Today's work
             </Link>
-            <Link
-              to="/newuser"
-              className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-white/10"
+            <button
+              type="button"
+              onClick={() => setEditTargets(true)}
+              disabled={!d}
+              className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-white/10 disabled:opacity-50"
             >
-              + New customer
-            </Link>
-            <Link
-              to="/calendar"
-              className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-white/10"
-            >
-              Calendar
-            </Link>
+              Targets
+            </button>
             <button
               type="button"
               onClick={load}
@@ -175,214 +311,213 @@ export default function Home() {
           <div className="rounded-xl border border-red-300/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>
         ) : null}
 
-        {data ? (
+        {d ? (
           <>
-            {/* Pipeline */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2">
-              {data.pipeline.map((p, i) => (
-                <Link
-                  key={p.key}
-                  to="/shipments"
-                  className={`relative rounded-xl border px-3 py-3 transition hover:border-[#FFA500]/60 ${
-                    p.key === "delivered"
-                      ? "border-emerald-400/25 bg-emerald-500/[0.06]"
-                      : i < 2
-                        ? "border-sky-400/25 bg-sky-500/[0.06]"
-                        : "border-white/10 bg-white/[0.03]"
-                  }`}
-                >
-                  <p className="text-2xl font-bold text-white">{p.count}</p>
-                  <p className="text-[11px] text-white/60 leading-tight">{p.label}</p>
-                  {i < data.pipeline.length - 1 ? (
-                    <span className="hidden xl:block absolute -right-[9px] top-1/2 -translate-y-1/2 text-white/25 text-xs z-10">
-                      ▶
-                    </span>
-                  ) : null}
+            {/* Health */}
+            <section className={`rounded-2xl border ${health.border} ${health.bg} p-4 sm:p-5`}>
+              <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                <div>
+                  <Status tone={health.tone}>
+                    <span className="text-[13px] uppercase tracking-[0.14em]">{health.title}</span>
+                  </Status>
+                  <p className="mt-1.5 text-[15px] text-white">
+                    {urgent
+                      ? `${plural(urgent, "urgent item")} – ${d.health.critical ? `${d.health.critical} critical. ` : ""}Sort these today.`
+                      : totalIssues
+                        ? `Nothing urgent. ${plural(totalIssues, "item")} to tidy up.`
+                        : "Nothing needs attention."}
+                  </p>
+                </div>
+                <Link to="/operations" className="text-[12px] font-semibold text-[#FFA500] hover:underline whitespace-nowrap">
+                  Open today's work →
                 </Link>
-              ))}
-            </div>
+              </div>
+              {d.health.byKind.length ? (
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {d.health.byKind.map((k) => (
+                    <Link
+                      key={k.kind}
+                      to={`/operations?kind=${k.kind}`}
+                      className="flex items-center gap-2 rounded-xl border border-white/10 bg-[#0B1118]/60 px-3 py-1.5 hover:border-[#FFA500]/60"
+                    >
+                      <span className="text-[16px] font-semibold text-white">{k.count}</span>
+                      <Status tone={SEV_TONE[k.severity]}>
+                        <span className="font-normal text-white/75">{k.label}</span>
+                      </Status>
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
+            </section>
 
-            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
-              {/* Needs attention */}
-              <Card
-                className="xl:col-span-2"
-                title="Needs attention"
-                subtitle="Missed or near cut-offs, customers to chase, quotes waiting, and bookings missing key details – most urgent first."
-                right={
-                  attention.length ? (
-                    <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-white/70">
-                      {attention.length}
-                    </span>
-                  ) : null
-                }
-              >
-                {attention.length ? (
-                  <ul className="space-y-2">
-                    {shown.map((a, idx) => {
-                      const sev = SEVERITY[a.severity] || SEVERITY.low;
-                      const href = a.shipmentId ? `/shipments/${a.shipmentId}` : a.customerId ? `/users/${a.customerId}` : null;
-                      const body = (
-                        <div className="relative flex gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 pl-4 hover:bg-white/[0.06] transition">
-                          <span className={`absolute left-0 top-2 bottom-2 w-1 rounded-full ${sev.bar}`} />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${sev.badge}`}>
-                                {sev.label}
-                              </span>
-                              <span className="text-[13px] font-semibold text-white">{a.title}</span>
-                            </div>
-                            <p className="mt-1 text-[11px] text-white/60 truncate">
-                              {[a.shipmentId ? a.referenceNo : null, a.customer, a.route].filter(Boolean).join(" · ")}
-                            </p>
-                            {a.detail ? <p className="mt-0.5 text-[11px] text-white/45">{a.detail}</p> : null}
-                          </div>
-                          {a.at ? (
-                            <span
-                              className={`shrink-0 self-start text-[11px] font-semibold ${
-                                new Date(a.at).getTime() < Date.now() ? "text-red-300" : "text-white/60"
-                              }`}
-                              title={fmtWhen(a.at)}
-                            >
-                              {relative(a.at)}
-                            </span>
-                          ) : null}
-                        </div>
-                      );
-                      return <li key={`${a.kind}-${a.shipmentId || a.customerId}-${idx}`}>{href ? <Link to={href}>{body}</Link> : body}</li>;
-                    })}
-                  </ul>
+            {/* Row 1: money */}
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              <Tile label="Booked this month" className="lg:col-span-2" action={{ to: "/shipments", label: "All shipments" }}>
+                <p className="text-[48px] leading-none font-semibold text-white">{gbp(d.revenue.mtdGBP)}</p>
+                <Change
+                  now={d.revenue.mtdGBP}
+                  before={d.revenue.lastMonthToDateGBP}
+                  format={gbp}
+                  period={`last month by day ${d.revenue.dayOfMonth}`}
+                />
+                {d.revenue.targetGBP > 0 ? (
+                  <TargetMeter
+                    value={d.revenue.mtdGBP}
+                    projected={d.revenue.projectedGBP}
+                    target={d.revenue.targetGBP}
+                    dayOfMonth={d.revenue.dayOfMonth}
+                    daysInMonth={d.revenue.daysInMonth}
+                  />
                 ) : (
-                  <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/[0.06] p-4 text-[13px] text-emerald-100">
-                    ✓ Nothing needs attention right now.
-                  </div>
-                )}
-                {attention.length > 8 ? (
                   <button
                     type="button"
-                    onClick={() => setShowAll((v) => !v)}
+                    onClick={() => setEditTargets(true)}
                     className="mt-3 text-[12px] font-semibold text-[#FFA500] hover:underline"
                   >
-                    {showAll ? "Show fewer" : `Show all ${attention.length}`}
+                    Set a monthly target to see whether you're on course →
                   </button>
+                )}
+                <MonthBars months={d.revenue.months} />
+              </Tile>
+
+              <Tile label="Money owed" action={d.owed.oldest ? { to: `/shipments/${d.owed.oldest.shipmentId}`, label: "Chase the oldest" } : null}>
+                <Big>{gbp(d.owed.totalGBP)}</Big>
+                <Line>
+                  {d.owed.jobs
+                    ? `${plural(d.owed.jobs, "job")} shipped but not marked paid${d.owed.partPaid ? ` (${d.owed.partPaid} part-paid)` : ""}`
+                    : "Every shipped job is marked paid."}
+                </Line>
+                <div className="mt-3">
+                  {d.owed.over30Days ? (
+                    <Status tone="critical">{plural(d.owed.over30Days, "job")} over 30 days</Status>
+                  ) : d.owed.jobs ? (
+                    <Status tone="good">Nothing over 30 days</Status>
+                  ) : (
+                    <Status tone="good">All clear</Status>
+                  )}
+                </div>
+                {d.owed.oldest ? (
+                  <p className="mt-3 text-[12px] text-white/60">
+                    Oldest: <span className="text-white">{d.owed.oldest.referenceNo}</span> · {d.owed.oldest.customer} ·{" "}
+                    {gbp(d.owed.oldest.valueGBP)} · {d.owed.oldest.days} days
+                  </p>
                 ) : null}
-              </Card>
-
-              {/* Next 7 days */}
-              <Card
-                title="Next 7 days"
-                subtitle="Departures, arrivals and open agent cut-offs."
-                right={
-                  <Link to="/calendar" className="text-[12px] font-semibold text-[#FFA500] hover:underline">
-                    Calendar →
-                  </Link>
-                }
-              >
-                {data.week.length ? (
-                  <ul className="divide-y divide-white/5">
-                    {data.week.map((w, i) => (
-                      <li key={`${w.shipmentId}-${w.type}-${i}`}>
-                        <Link to={`/shipments/${w.shipmentId}`} className="flex items-start gap-3 py-2 hover:bg-white/[0.03] rounded-lg px-1">
-                          <span className="w-[76px] shrink-0 text-[11px] text-white/55 leading-tight">{fmtWhen(w.at)}</span>
-                          <span className="min-w-0">
-                            <span className="block text-[12px] font-semibold text-white truncate">
-                              {w.type} · {w.referenceNo}
-                            </span>
-                            <span className="block text-[11px] text-white/50 truncate">
-                              {[w.customer, w.route].filter(Boolean).join(" · ")}
-                            </span>
-                          </span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-[12px] text-white/50">Nothing scheduled in the next 7 days.</p>
-                )}
-              </Card>
+              </Tile>
             </div>
 
-            {/* KPIs */}
-            <Card title="Last 30 days" subtitle="Compared with the 30 days before.">
-              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                <Kpi label="New bookings" value={cur.newBookings ?? "—"}>
-                  <Delta now={cur.newBookings} prev={prev.newBookings} />
-                </Kpi>
-                <Kpi
-                  label="Quote turnaround"
-                  value={turnaround === null || turnaround === undefined ? "—" : turnaround < 1 ? "<1h" : `${turnaround}h`}
-                  hint="Median time from request to quote sent. Aim for under a working day."
-                  tone={turnaround === null || turnaround === undefined ? "default" : turnaround > 24 ? "bad" : turnaround <= 8 ? "good" : "default"}
-                >
-                  <Delta now={cur.medianQuoteHours} prev={prev.medianQuoteHours} betterWhen="down" suffix="h" />
-                </Kpi>
-                <Kpi
-                  label="Quote → booking"
-                  value={cur.conversionPct === null || cur.conversionPct === undefined ? "—" : `${cur.conversionPct}%`}
-                  hint={`${cur.quotesSent ?? 0} quote${cur.quotesSent === 1 ? "" : "s"} sent`}
-                >
-                  <Delta now={cur.conversionPct} prev={prev.conversionPct} suffix=" pts" />
-                </Kpi>
-                <Kpi label="Booked value" value={gbp(cur.bookedValueGBP)} hint="Quoted totals of new bookings (GBP).">
-                  <Delta now={cur.bookedValueGBP} prev={prev.bookedValueGBP} format={gbp} />
-                </Kpi>
-                <Kpi label="Delivered" value={cur.delivered ?? "—"}>
-                  <Delta now={cur.delivered} prev={prev.delivered} />
-                </Kpi>
-              </div>
-            </Card>
+            {/* Row 2: the business running */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <Tile label="Live shipments" action={{ to: "/shipments", label: "Shipments" }}>
+                <Big>{d.volume.active}</Big>
+                <Line>
+                  {d.volume.sea} sea · {d.volume.air} air
+                </Line>
+                <p className="mt-3 text-[12px] text-white/75">
+                  {plural(d.volume.bookingsMtd, "new booking")} this month
+                </p>
+                <Change
+                  now={d.volume.bookingsMtd}
+                  before={d.volume.bookingsLastMonthToDate}
+                  period={`last month by day ${d.revenue.dayOfMonth}`}
+                />
+              </Tile>
 
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-              {/* Top customers */}
-              <Card className="lg:col-span-2" title="Busiest customers" subtitle="Open bookings, and bookings in the last 90 days.">
-                {data.topCustomers.length ? (
-                  <ul className="divide-y divide-white/5">
-                    {data.topCustomers.map((c) => (
-                      <li key={c.customerId}>
-                        <Link to={`/users/${c.customerId}`} className="flex items-center justify-between gap-3 py-2 px-1 rounded-lg hover:bg-white/[0.03]">
-                          <span className="text-[13px] font-semibold text-white truncate">{c.name}</span>
-                          <span className="text-[11px] text-white/60 whitespace-nowrap">
-                            <span className="text-emerald-300 font-semibold">{c.open} open</span> · {c.last90} in 90 days
-                          </span>
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-[12px] text-white/50">No bookings yet.</p>
-                )}
-              </Card>
+              <Tile label="Quotes · last 30 days" action={{ to: "/operations?kind=quote_waiting", label: "Quotes waiting" }}>
+                <Big>{hours(d.quotes.medianHours)}</Big>
+                <Line>typical time to send a quote</Line>
+                <div className="mt-2">
+                  {d.quotes.medianHours === null ? (
+                    <Status>No quotes sent yet</Status>
+                  ) : d.quotes.medianHours <= d.quotes.targetHours ? (
+                    <Status tone="good">Within {d.quotes.targetHours}h target</Status>
+                  ) : (
+                    <Status tone="critical">Slower than {d.quotes.targetHours}h target</Status>
+                  )}
+                </div>
+                <p className="mt-3 text-[12px] text-white/75">
+                  {d.quotes.conversionPct === null ? "—" : `${d.quotes.conversionPct}%`} of {plural(d.quotes.sent || 0, "quote")} became bookings
+                </p>
+                <div className="mt-1.5">
+                  {d.quotes.conversionPct === null ? null : d.quotes.conversionPct >= d.quotes.targetConversionPct ? (
+                    <Status tone="good">At or above {d.quotes.targetConversionPct}% target</Status>
+                  ) : (
+                    <Status tone="warning">Below {d.quotes.targetConversionPct}% target</Status>
+                  )}
+                </div>
+              </Tile>
 
-              {/* Sea vs air */}
-              <Card title="Open bookings by mode">
-                {(() => {
-                  const total = (data.modes.sea || 0) + (data.modes.air || 0);
-                  const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
-                  return (
-                    <div className="space-y-3">
-                      {[
-                        ["Sea", data.modes.sea, "bg-sky-400"],
-                        ["Air", data.modes.air, "bg-[#FFA500]"],
-                      ].map(([label, n, bar]) => (
-                        <div key={label}>
-                          <div className="flex justify-between text-[12px] text-white/80 mb-1">
-                            <span>{label}</span>
-                            <span className="font-semibold">{n}</span>
-                          </div>
-                          <div className="h-2 rounded-full bg-white/10 overflow-hidden">
-                            <div className={`h-full ${bar}`} style={{ width: `${pct(n)}%` }} />
-                          </div>
-                        </div>
-                      ))}
+              <Tile label="Cut-offs · last 30 days" action={{ to: "/calendar", label: "Calendar" }}>
+                <Big>{d.service.cutoffPct === null ? "—" : `${d.service.cutoffPct}%`}</Big>
+                <Line>
+                  {d.service.cutoffsDue
+                    ? `${d.service.cutoffsMet} of ${d.service.cutoffsDue} agent cut-offs ticked off in time`
+                    : "No agent cut-offs fell due"}
+                </Line>
+                <div className="mt-3 space-y-1.5">
+                  {d.service.missedOpen ? <Status tone="critical">{plural(d.service.missedOpen, "missed cut-off")} still open</Status> : null}
+                  {d.service.pastEta ? <Status tone="warning">{plural(d.service.pastEta, "shipment")} past ETA</Status> : null}
+                  {d.service.stalled ? <Status tone="neutral">{d.service.stalled} with no update for 7 days</Status> : null}
+                  {!d.service.missedOpen && !d.service.pastEta && !d.service.stalled ? <Status tone="good">Nothing running late</Status> : null}
+                </div>
+              </Tile>
+
+              <Tile label="Biggest customers · 90 days" action={{ to: "/users", label: "Customers" }}>
+                {d.customers.top.length ? (
+                  <>
+                    <ul className="space-y-2">
+                      {d.customers.top.map((c, i) => {
+                        const row = (
+                          <>
+                            <div className="flex justify-between gap-2 text-[12px]">
+                              <span className="truncate text-white">{c.name}</span>
+                              <span className="shrink-0 text-white/60">{c.sharePct}%</span>
+                            </div>
+                            <div className="mt-1 h-1.5 rounded-full bg-white/10">
+                              <div
+                                className="h-full rounded-full"
+                                style={{ width: `${c.sharePct}%`, background: i === 0 ? "#FFA500" : "rgba(255,255,255,0.35)" }}
+                              />
+                            </div>
+                          </>
+                        );
+                        return (
+                          <li key={c.customerId || c.name} title={`${gbp(c.valueGBP)} · ${plural(c.bookings, "booking")}`}>
+                            {c.customerId ? <Link to={`/users/${c.customerId}`} className="block hover:opacity-80">{row}</Link> : row}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <div className="mt-3">
+                      {d.customers.biggestSharePct > 40 ? (
+                        <Status tone="warning">One customer is {d.customers.biggestSharePct}% of business</Status>
+                      ) : (
+                        <Status tone="good">No customer over 40%</Status>
+                      )}
                     </div>
-                  );
-                })()}
-              </Card>
+                  </>
+                ) : (
+                  <Line>No bookings in the last 90 days.</Line>
+                )}
+              </Tile>
             </div>
 
-            <p className="text-[10px] text-white/35">Updated {fmtWhen(data.generatedAt)}.</p>
+            <p className="text-[11px] text-white/40">
+              Booked value = quoted totals (GBP) of bookings made in the period. Profit margin appears once agent costs are recorded.
+            </p>
           </>
         ) : null}
       </div>
+
+      {editTargets && d ? (
+        <TargetsDialog
+          targets={d.targets}
+          onClose={() => setEditTargets(false)}
+          onSaved={() => {
+            setEditTargets(false);
+            load();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
