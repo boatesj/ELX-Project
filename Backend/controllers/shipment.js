@@ -4,6 +4,7 @@ const Shipment = require("../models/Shipment");
 const Prospect = require("../models/Prospect");
 const User = require("../models/User");
 const { statusBlockReason } = require("../utils/customsDocs");
+const { checkEori } = require("../utils/taxIds");
 const path = require("path");
 const { Readable } = require("stream");
 const cloudinary = require("../config/cloudinary");
@@ -980,14 +981,26 @@ async function createShipment(req, res) {
         return res.status(401).json({ message: "Unauthorized" });
       }
       payload.customer = userId;
-    } else {
-      if (!payload.customer) payload.customer = userId;
+    } else if (!payload.customer) {
+      // Staff must say who is paying - never file a job under the admin's own account
+      return res.status(400).json({ message: "Choose the customer who is paying for this shipment." });
     }
 
     if (userId) payload.createdBy = userId;
 
     // Money and staff-only fields have their own admin routes
     delete payload.finance;
+    // Staff can set the price we're charging when they create the job
+    const startPrice = admin ? Number(payload.priceGBP) : NaN;
+    delete payload.priceGBP;
+    if (Number.isFinite(startPrice) && startPrice > 0) {
+      payload.finance = { priceGBP: Math.round(startPrice * 100) / 100, costs: [], payments: [] };
+    }
+    if (payload.shipper?.eori) {
+      const e = checkEori(payload.shipper.eori);
+      if (!e.ok) return res.status(400).json({ message: `Shipper EORI: ${e.message}` });
+      payload.shipper.eori = e.value;
+    }
     if (!admin) {
       delete payload.bookedAt;
       delete payload.paymentStatus;
@@ -2629,6 +2642,51 @@ async function getExecSnapshot(req, res) {
   }
 }
 
+// ---------------- SHIPPERS USED BEFORE (admin) ----------------
+
+/**
+ * GET /shipments/shippers?q=  (admin)
+ * Distinct shippers from past jobs (e.g. the UK certificate producer), most
+ * recent details first, so the booking form can fill them in.
+ */
+async function listShippers(req, res) {
+  try {
+    const q = String(req.query.q || "").trim().slice(0, 60);
+    const match = { isDeleted: { $ne: true }, "shipper.name": { $exists: true, $ne: "" } };
+    if (q) match["shipper.name"] = { $regex: q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), $options: "i" };
+
+    const rows = await Shipment.aggregate([
+      { $match: match },
+      { $sort: { createdAt: -1 } },
+      {
+        $group: {
+          _id: { $toLower: { $trim: { input: "$shipper.name" } } },
+          name: { $first: "$shipper.name" },
+          email: { $first: "$shipper.email" },
+          phone: { $first: "$shipper.phone" },
+          address: { $first: "$shipper.address" },
+          eori: { $max: "$shipper.eori" },
+          pickupAddress: { $max: "$pickup.address" },
+          jobs: { $sum: 1 },
+          lastUsed: { $first: "$createdAt" },
+        },
+      },
+      { $sort: { lastUsed: -1 } },
+      { $limit: 30 },
+    ]);
+
+    return res.status(200).json(
+      rows.map(({ _id, ...r }) => ({
+        ...r,
+        address: r.address === "Address to be confirmed" ? "" : r.address || "",
+      })),
+    );
+  } catch (err) {
+    console.error("List shippers error:", err);
+    return res.status(500).json({ message: "Failed to load shippers" });
+  }
+}
+
 // ---------------- CUSTOMS DOCUMENTS (admin) ----------------
 
 const INVOICE_FIELDS = {
@@ -2942,6 +3000,7 @@ module.exports = {
   getFinance,
   updateFinance,
   updateCustomsDocs,
+  listShippers,
   getShipmentReport,
   getShipmentReportPdf,
 

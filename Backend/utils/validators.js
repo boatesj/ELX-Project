@@ -366,8 +366,8 @@ const validateShipmentCreate = [
     .withMessage("Service type must be one of: sea_freight, air_freight"),
   body("cargoType")
     .optional({ checkFalsy: true, nullable: true })
-    .isIn(["vehicle", "container", "lcl"])
-    .withMessage("Cargo type must be one of: vehicle, container, lcl"),
+    .isIn(["vehicle", "container", "lcl", "secure_documents", "boxes", "pallets", "general"])
+    .withMessage("Unknown cargo type"),
 
   // Allow value-added services payload
   body("services.repacking.required")
