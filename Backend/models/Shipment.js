@@ -145,6 +145,46 @@ const OpsSchema = new mongoose.Schema(
   { _id: false }
 );
 
+// ------------------ JOB MONEY (costs we pay, payments we receive) ------------------
+const { COST_CATEGORY_VALUES, PAYMENT_METHODS } = require("../utils/jobMoney");
+
+const CostLineSchema = new mongoose.Schema(
+  {
+    category: { type: String, enum: COST_CATEGORY_VALUES, default: "other" },
+    supplier: { type: String, trim: true, default: "" }, // e.g. airfreight company, Ghana customs agent
+    description: { type: String, trim: true, default: "" },
+    quotedGBP: { type: Number, min: 0 }, // supplier's quote
+    amountGBP: { type: Number, min: 0 }, // what was actually charged
+    // Reference only: amount in another currency and the rate typed in on the day
+    foreignCurrency: { type: String, trim: true, default: "" }, // e.g. GHS
+    foreignAmount: { type: Number, min: 0 },
+    fxRate: { type: Number, min: 0 }, // units of foreign currency per £1
+    invoiceRef: { type: String, trim: true, default: "" },
+    paidAt: { type: Date }, // set when we have paid the supplier
+  },
+  { _id: true },
+);
+
+const PaymentSchema = new mongoose.Schema(
+  {
+    amountGBP: { type: Number, required: true, min: 0 },
+    receivedAt: { type: Date, required: true },
+    method: { type: String, enum: PAYMENT_METHODS, default: "bank_transfer" },
+    reference: { type: String, trim: true, default: "" },
+  },
+  { _id: true },
+);
+
+const FinanceSchema = new mongoose.Schema(
+  {
+    priceGBP: { type: Number, min: 0 }, // what we charge; falls back to the quote total
+    costs: { type: [CostLineSchema], default: [] },
+    payments: { type: [PaymentSchema], default: [] },
+    notes: { type: String, trim: true, default: "" },
+  },
+  { _id: false },
+);
+
 // ------------------ MAIN SCHEMA ------------------
 
 const ShipmentSchema = new mongoose.Schema(
@@ -410,6 +450,13 @@ const ShipmentSchema = new mongoose.Schema(
     ops: {
       type: OpsSchema,
       default: undefined,
+    },
+
+    // Job money: price, supplier costs, customer payments (admin only)
+    finance: {
+      type: FinanceSchema,
+      default: undefined,
+      select: false, // never sent anywhere unless asked for with "+finance"
     },
 
     // Logical deletion (for soft deletes)

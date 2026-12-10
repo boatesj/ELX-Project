@@ -3,6 +3,7 @@ import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { authRequest } from "../requestMethods";
 import DuplicateBookingPanel from "../components/DuplicateBookingPanel";
 import BookingOpsPanel from "../components/BookingOpsPanel";
+import JobMoneyPanel from "../components/JobMoneyPanel";
 import ShipmentProgressPanel from "../components/ShipmentProgressPanel";
 import PortPicker from "../components/PortPicker";
 
@@ -1259,6 +1260,17 @@ const Shipment = () => {
       {shipment.mode === "Container" ? (
         <BookingOpsPanel key={shipment._id} shipment={shipment} />
       ) : null}
+
+      {/* Price, supplier costs, customer payments (internal) */}
+      <JobMoneyPanel
+        key={`money-${shipment._id}`}
+        shipment={shipment}
+        onSaved={({ paymentStatus }) => {
+          if (!paymentStatus) return;
+          setShipment((prev) => ({ ...(prev || {}), paymentStatus }));
+          setForm((f) => ({ ...f, paymentStatus }));
+        }}
+      />
 
       {/* Desktop layout: 2 columns | Mobile: accordions */}
       <form

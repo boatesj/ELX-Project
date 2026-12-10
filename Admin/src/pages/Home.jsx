@@ -325,8 +325,19 @@ export default function Home() {
                       ? `${plural(urgent, "urgent item")} – ${d.health.critical ? `${d.health.critical} critical. ` : ""}Sort these today.`
                       : totalIssues
                         ? `Nothing urgent. ${plural(totalIssues, "item")} to tidy up.`
-                        : "Nothing needs attention."}
+                        : d.health.reasons?.length
+                          ? "No urgent jobs, but keep an eye on the money."
+                          : "Nothing needs attention."}
                   </p>
+                  {d.health.reasons?.length ? (
+                    <ul className="mt-1.5 space-y-0.5">
+                      {d.health.reasons.map((r) => (
+                        <li key={r} className="text-[13px] text-white/75">
+                          · {r}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
                 </div>
                 <Link to="/operations" className="text-[12px] font-semibold text-[#FFA500] hover:underline whitespace-nowrap">
                   Open today's work →
@@ -380,11 +391,39 @@ export default function Home() {
                 <MonthBars months={d.revenue.months} />
               </Tile>
 
+              <div className="grid grid-cols-1 gap-4">
+              <Tile label="Margin this month" action={{ to: "/reports", label: "Reports" }}>
+                {d.margin?.current?.costedJobs ? (
+                  <>
+                    <Big>{gbp(d.margin.current.marginGBP)}</Big>
+                    <Line>
+                      {d.margin.current.marginPct}% on {d.margin.current.costedJobs} of {plural(d.margin.current.jobs, "job")} with costs recorded
+                    </Line>
+                    {d.margin.previous?.marginPct !== null && d.margin.previous?.marginPct !== undefined ? (
+                      <Change
+                        now={d.margin.current.marginPct}
+                        before={d.margin.previous.marginPct}
+                        format={(v) => `${Math.round(v * 10) / 10} pts`}
+                        period="last month"
+                      />
+                    ) : null}
+                  </>
+                ) : (
+                  <>
+                    <Big>—</Big>
+                    <Line>
+                      {d.margin?.current?.jobs
+                        ? `No costs recorded on this month's ${plural(d.margin.current.jobs, "job")} yet. Add them under Job money on each shipment.`
+                        : "No jobs booked this month yet."}
+                    </Line>
+                  </>
+                )}
+              </Tile>
               <Tile label="Money owed" action={d.owed.oldest ? { to: `/shipments/${d.owed.oldest.shipmentId}`, label: "Chase the oldest" } : null}>
                 <Big>{gbp(d.owed.totalGBP)}</Big>
                 <Line>
                   {d.owed.jobs
-                    ? `${plural(d.owed.jobs, "job")} shipped but not marked paid${d.owed.partPaid ? ` (${d.owed.partPaid} part-paid)` : ""}`
+                    ? `${plural(d.owed.jobs, "job")} shipped, not paid in full${d.owed.partPaid ? ` (${d.owed.partPaid} part-paid)` : ""}`
                     : "Every shipped job is marked paid."}
                 </Line>
                 <div className="mt-3">
@@ -402,7 +441,15 @@ export default function Home() {
                     {gbp(d.owed.oldest.valueGBP)} · {d.owed.oldest.days} days
                   </p>
                 ) : null}
+                {d.owed.outAheadGBP ? (
+                  <div className="mt-3">
+                    <Status tone="warning">
+                      {gbp(d.owed.outAheadGBP)} paid to suppliers ahead of payment ({plural(d.owed.outAheadJobs, "job")})
+                    </Status>
+                  </div>
+                ) : null}
               </Tile>
+              </div>
             </div>
 
             {/* Row 2: the business running */}
@@ -502,7 +549,7 @@ export default function Home() {
             </div>
 
             <p className="text-[11px] text-white/40">
-              Booked value = quoted totals (GBP) of bookings made in the period. Profit margin appears once agent costs are recorded.
+              Booked value = job price (or quote total) in GBP of bookings made in the period. Margin counts only jobs with costs recorded under Job money.
             </p>
           </>
         ) : null}

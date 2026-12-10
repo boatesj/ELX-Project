@@ -3,6 +3,7 @@
 // Pure function (no DB access) so it can be tested on its own.
 
 const { buildOpsDashboard } = require("./opsDashboard");
+const { priceGBP, jobMoney } = require("./jobMoney");
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -29,14 +30,8 @@ const DEFAULT_TARGETS = { monthlyRevenueGBP: 0, quoteTurnaroundHours: 24, conver
 const isAir = (s) => s.serviceType === "air_freight" || /air/i.test(String(s.mode || ""));
 const ts = (d) => (d ? new Date(d).getTime() : NaN);
 
-/** Value of a job in GBP: the quote total, else GBP charges. */
-function valueGBP(s) {
-  const q = s.quote || {};
-  if (String(q.currency || "GBP").toUpperCase() === "GBP" && Number(q.total) > 0) return Number(q.total);
-  return (s.charges || [])
-    .filter((c) => String(c?.currency || "GBP").toUpperCase() === "GBP")
-    .reduce((sum, c) => sum + (Number(c.amount) || 0), 0);
-}
+/** Value of a job in GBP: the job price, else the quote total, else GBP charges. */
+const valueGBP = priceGBP;
 
 const monthStart = (y, m) => new Date(y, m, 1).getTime();
 
@@ -100,10 +95,10 @@ function buildExecSnapshot(shipments, now = new Date(), targets = {}) {
     });
   }
 
-  // ---- Money owed: cargo has moved but the job isn't marked paid ----
+  // ---- Money owed: cargo has moved but we haven't been paid in full ----
   const owedJobs = live
-    .filter((s) => MOVED.includes(s.status) && ["unpaid", "part_paid"].includes(s.paymentStatus || "unpaid"))
-    .map((s) => ({ s, value: valueGBP(s), since: ts(s.shippingDate) || ts(s.createdAt) }))
+    .filter((s) => MOVED.includes(s.status) && s.paymentStatus !== "paid")
+    .map((s) => ({ s, value: jobMoney(s).outstandingGBP, since: ts(s.shippingDate) || ts(s.createdAt) }))
     .filter((r) => r.value > 0 && t - r.since <= 365 * DAY);
   owedJobs.sort((a, b) => a.since - b.since);
   const oldest = owedJobs[0];
@@ -111,6 +106,9 @@ function buildExecSnapshot(shipments, now = new Date(), targets = {}) {
     totalGBP: Math.round(owedJobs.reduce((sum, r) => sum + r.value, 0)),
     jobs: owedJobs.length,
     partPaid: owedJobs.filter((r) => r.s.paymentStatus === "part_paid").length,
+    // Cash we've paid suppliers on jobs the customer hasn't paid for yet
+    outAheadGBP: Math.round(live.reduce((sum, s) => sum + jobMoney(s).outAheadGBP, 0)),
+    outAheadJobs: live.filter((s) => jobMoney(s).outAheadGBP > 0).length,
     over30Days: owedJobs.filter((r) => t - r.since > 30 * DAY).length,
     oldest: oldest
       ? {
@@ -122,6 +120,21 @@ function buildExecSnapshot(shipments, now = new Date(), targets = {}) {
         }
       : null,
   };
+
+  // ---- Margin: jobs booked this month and last month that have costs recorded ----
+  const marginFor = (from, to) => {
+    const jobs = won.filter((s) => ts(s.createdAt) >= from && ts(s.createdAt) < to);
+    const costed = jobs.map(jobMoney).filter((m) => m.hasCosts);
+    const price = costed.reduce((n, m) => n + m.priceGBP, 0);
+    const margin = costed.reduce((n, m) => n + m.marginGBP, 0);
+    return {
+      jobs: jobs.length,
+      costedJobs: costed.length,
+      marginGBP: costed.length ? Math.round(margin) : null,
+      marginPct: costed.length && price > 0 ? Math.round((margin / price) * 1000) / 10 : null,
+    };
+  };
+  const margin = { current: marginFor(thisStart, t + 1), previous: marginFor(lastStart, thisStart) };
 
   // ---- Volume ----
   const active = live.filter((s) => BOOKED_OR_LATER.includes(s.status) && !CLOSED.includes(s.status));
@@ -203,10 +216,16 @@ function buildExecSnapshot(shipments, now = new Date(), targets = {}) {
   if (critical > 0 || high >= 3) state = "red";
   else if (high > 0 || revenueBehind || owed.over30Days > 0 || (customers.biggestSharePct ?? 0) > 40) state = "amber";
 
+  // Plain-English reasons for anything not green, beyond the exception counts
+  const reasons = [];
+  if (revenueBehind) reasons.push("This month is heading below the revenue target");
+  if (owed.over30Days > 0) reasons.push(`${owed.over30Days} shipped job${owed.over30Days === 1 ? "" : "s"} unpaid after 30 days`);
+  if ((customers.biggestSharePct ?? 0) > 40) reasons.push(`One customer is ${customers.biggestSharePct}% of business`);
+
   return {
     asOf: now.toISOString(),
     targets: tg,
-    health: { state, critical, high, medium: sevCount("medium"), low: sevCount("low"), byKind },
+    health: { state, reasons, critical, high, medium: sevCount("medium"), low: sevCount("low"), byKind },
     revenue: {
       mtdGBP: Math.round(mtd),
       lastMonthToDateGBP: Math.round(lastMonthToDate),
@@ -218,6 +237,7 @@ function buildExecSnapshot(shipments, now = new Date(), targets = {}) {
       months,
     },
     owed,
+    margin,
     volume,
     quotes,
     service,
