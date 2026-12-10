@@ -4,6 +4,7 @@ import { authRequest } from "../requestMethods";
 import DuplicateBookingPanel from "../components/DuplicateBookingPanel";
 import BookingOpsPanel from "../components/BookingOpsPanel";
 import JobMoneyPanel from "../components/JobMoneyPanel";
+import CustomsDocsPanel from "../components/CustomsDocsPanel";
 import ShipmentProgressPanel from "../components/ShipmentProgressPanel";
 import PortPicker from "../components/PortPicker";
 
@@ -1287,6 +1288,15 @@ const Shipment = () => {
       {shipment.mode === "Container" ? (
         <BookingOpsPanel key={shipment._id} shipment={shipment} />
       ) : null}
+
+      {/* Commercial invoice vs packing list (internal) */}
+      <CustomsDocsPanel
+        key={`customs-${shipment._id}`}
+        shipment={shipment}
+        onSaved={({ customsDocs, check }) =>
+          setShipment((prev) => ({ ...(prev || {}), customsDocs, customsDocsCheck: check }))
+        }
+      />
 
       {/* Price, supplier costs, customer payments (internal) */}
       <JobMoneyPanel

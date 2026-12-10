@@ -32,6 +32,7 @@ const KIND_TITLES = {
   quote_waiting: "Quotes waiting",
   quote_followup: "Quotes to follow up",
   eta_passed: "Past ETA",
+  docs_mismatch: "Invoice ≠ packing list",
   missing_tin: "Missing Ghana TIN",
   missing_date: "Air without a date",
   missing_deadlines: "No cut-offs entered",

@@ -3,6 +3,7 @@
 // Pure function (no DB access) so it can be tested on its own.
 
 const { priceGBP, bookedDate } = require("./jobMoney");
+const { checkCustomsDocs } = require("./customsDocs");
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -90,6 +91,15 @@ function buildOpsDashboard(shipments, now = new Date()) {
     if (QUOTE_SENT.includes(s.status)) {
       const sent = s.quote?.sentAt || s.updatedAt;
       if (hoursBetween(sent, now) >= 72) add("medium", "quote_followup", s, "Follow up quote", `Sent ${Math.floor(hoursBetween(sent, now) / 24)} days ago, no decision yet.`, sent);
+    }
+
+    // Commercial invoice and packing list disagree (blocks loading until fixed or accepted)
+    if (s.customsDocs) {
+      const check = checkCustomsDocs(s.customsDocs);
+      if (check.blocking) {
+        add("high", "docs_mismatch", s, "Invoice and packing list don't match",
+          check.issues.filter((i) => i.severity === "error").map((i) => i.message).slice(0, 2).join(" "), null);
+      }
     }
 
     const booked = BOOKED_OR_LATER.includes(s.status);
