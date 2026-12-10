@@ -521,6 +521,20 @@ const ShipmentSchema = new mongoose.Schema(
       default: undefined,
     },
 
+    // Moves between customer accounts (admin "Change customer"), newest last
+    customerChanges: [
+      {
+        from: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        fromName: { type: String, trim: true },
+        to: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        toName: { type: String, trim: true },
+        reason: { type: String, trim: true },
+        by: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
+        at: { type: Date, default: Date.now },
+        _id: false,
+      },
+    ],
+
     // Commercial invoice + packing list figures and their cross-check (admin)
     customsDocs: { type: CustomsDocsSchema, default: undefined },
 

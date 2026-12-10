@@ -6,6 +6,7 @@ import BookingOpsPanel from "../components/BookingOpsPanel";
 import JobMoneyPanel from "../components/JobMoneyPanel";
 import CustomsDocsPanel from "../components/CustomsDocsPanel";
 import SimilarJobsPanel from "../components/SimilarJobsPanel";
+import ChangeCustomerControl from "../components/ChangeCustomerControl";
 import ShipmentProgressPanel from "../components/ShipmentProgressPanel";
 import PortPicker from "../components/PortPicker";
 
@@ -1224,6 +1225,14 @@ const Shipment = () => {
             <p className="text-xs text-gray-600 mt-1 font-mono">
               {form.referenceNo}
             </p>
+            {shipment ? (
+              <ChangeCustomerControl
+                shipment={shipment}
+                onChanged={({ customer, customerChanges }) =>
+                  setShipment((prev) => ({ ...(prev || {}), customer, customerChanges }))
+                }
+              />
+            ) : null}
 
             <div className="flex flex-wrap items-center gap-2 mt-2 text-[10px]">
               <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#1A2930] text-white">

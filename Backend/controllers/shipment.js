@@ -230,6 +230,7 @@ function stripInternalForCustomer(shipment) {
   }
   delete clean.finance; // our costs and margin, never the customer's business
   delete clean.customsDocs; // internal paperwork check
+  delete clean.customerChanges; // internal audit trail
   return clean;
 }
 
@@ -277,6 +278,7 @@ function sanitizeUpdatesForRole(req, updates) {
   // Job money and customs documents have their own admin routes
   delete clean.finance;
   delete clean.customsDocs;
+  delete clean.customerChanges;
 
   return clean;
 }
@@ -2642,6 +2644,71 @@ async function getExecSnapshot(req, res) {
   }
 }
 
+// ---------------- CHANGE CUSTOMER (admin) ----------------
+
+/**
+ * PATCH /shipments/:id/customer  (admin)
+ * Body: { customerId, reason, confirmPayments? }
+ * Moves a job to another customer account. Price, costs, payments and documents
+ * stay with the job. If payments are recorded, the admin must confirm they
+ * belong to the new customer (409 PAYMENTS_RECORDED until confirmPayments: true).
+ */
+async function changeShipmentCustomer(req, res) {
+  try {
+    const { customerId, reason, confirmPayments } = req.body || {};
+    const why = String(reason || "").trim().slice(0, 300);
+    if (!mongoose.isValidObjectId(customerId)) return res.status(400).json({ message: "Choose the customer to move this shipment to." });
+    if (!why) return res.status(400).json({ message: "Say why the shipment is moving (e.g. entered under the wrong account)." });
+
+    const shipment = await Shipment.findOne({ _id: req.params.id, isDeleted: { $ne: true } }).select("+finance");
+    if (!shipment) return res.status(404).json({ message: "Shipment not found" });
+    if (String(shipment.customer) === String(customerId)) {
+      return res.status(400).json({ message: "The shipment already belongs to that customer." });
+    }
+
+    const [target, current] = await Promise.all([
+      User.findById(customerId).select("fullname email userCategory role isDeleted").lean(),
+      shipment.customer ? User.findById(shipment.customer).select("fullname").lean() : null,
+    ]);
+    if (!target || target.isDeleted) return res.status(404).json({ message: "Customer not found." });
+    if (target.userCategory === "staff" || target.role === "Admin") {
+      return res.status(400).json({ message: "Shipments belong to customers, not staff accounts." });
+    }
+
+    const received = (shipment.finance?.payments || []).reduce((n, p) => n + (Number(p?.amountGBP) || 0), 0);
+    if (received > 0 && confirmPayments !== true) {
+      return res.status(409).json({
+        code: "PAYMENTS_RECORDED",
+        receivedGBP: Math.round(received * 100) / 100,
+        message: `This job has £${received.toLocaleString("en-GB", { maximumFractionDigits: 2 })} received from ${current?.fullname || "the current customer"}. Make sure the payment really belongs to ${target.fullname} before moving it.`,
+      });
+    }
+
+    shipment.customerChanges = [
+      ...(shipment.customerChanges || []),
+      {
+        from: shipment.customer || undefined,
+        fromName: current?.fullname || "",
+        to: target._id,
+        toName: target.fullname || "",
+        reason: why,
+        by: req.user?.id,
+        at: new Date(),
+      },
+    ];
+    shipment.customer = target._id;
+    await shipment.save();
+
+    const fresh = await Shipment.findById(shipment._id)
+      .populate("customer", "fullname email country contactPerson")
+      .lean();
+    return res.status(200).json({ customer: fresh.customer, customerChanges: fresh.customerChanges || [] });
+  } catch (err) {
+    console.error("Change customer error:", err);
+    return res.status(500).json({ message: "Failed to change customer", error: err.message });
+  }
+}
+
 // ---------------- QUOTE ESTIMATOR (admin) ----------------
 
 /**
@@ -3038,6 +3105,7 @@ module.exports = {
   updateCustomsDocs,
   listShippers,
   getSimilarJobs,
+  changeShipmentCustomer,
   getShipmentReport,
   getShipmentReportPdf,
 
