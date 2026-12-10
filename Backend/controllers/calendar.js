@@ -433,7 +433,219 @@ async function listHolidays(req, res) {
   }
 }
 
+// ---------------- LIVE FEED (shipments + deadlines + manual events + holidays) ----------------
+
+const FEED_TZ = "Europe/London";
+const DEADLINE_NAMES = {
+  si_cutoff: "SI / BL cut-off",
+  vgm_cutoff: "VGM cut-off",
+  earliest_delivery: "Earliest box delivery",
+  fcl_cutoff: "FCL delivery cut-off",
+  vessel_eta: "Vessel ETA (UK port)",
+  other: "Deadline",
+};
+// Cut-offs someone must act on; the rest (earliest delivery, vessel ETA) are information
+const ACTION_DEADLINES = ["si_cutoff", "vgm_cutoff", "fcl_cutoff", "other"];
+const CUSTOMER_ASK = {
+  si_cutoff: "BL / consignee details due",
+  vgm_cutoff: "VGM weight due",
+  fcl_cutoff: "Loaded box due back",
+};
+
+// Date -> { ymd, hm } in London time (BST/GMT aware)
+function londonYmdHm(value) {
+  const dt = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(dt.getTime())) return null;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: FEED_TZ,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(dt);
+  const g = (t) => parts.find((p) => p.type === t)?.value || "";
+  const hm = `${g("hour")}:${g("minute")}`;
+  return { ymd: `${g("year")}-${g("month")}-${g("day")}`, hm: hm === "00:00" ? "" : hm };
+}
+
+const holidayCache = new Map(); // "GB-2026" -> items
+async function fetchHolidays(country, year) {
+  const key = `${country}-${year}`;
+  if (holidayCache.has(key)) return holidayCache.get(key);
+  try {
+    const r = await fetch(`https://date.nager.at/api/v3/PublicHolidays/${year}/${country}`);
+    if (!r.ok) return [];
+    const data = await r.json();
+    const items = (Array.isArray(data) ? data : []).map((h) => ({
+      id: `holiday-${country}-${h.date}`,
+      date: h.date,
+      time: "",
+      title: `${country === "GH" ? "Ghana" : "UK"} holiday – ${h.localName}`,
+      category: "holiday",
+      source: "holiday",
+      country,
+    }));
+    holidayCache.set(key, items);
+    return items;
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * GET /admin/calendar/feed?from=YYYY-MM-DD&to=YYYY-MM-DD&holidays=GB,GH
+ * Everything the ops team needs on one timeline, read live from shipments.
+ */
+async function getFeed(req, res) {
+  try {
+    const from = asStr(req.query.from);
+    const to = asStr(req.query.to);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to) || from > to) {
+      return res.status(400).json({ message: "from and to must be YYYY-MM-DD, from <= to" });
+    }
+    // Pad by a day each side so London/UTC differences never drop an item
+    const start = new Date(`${addDaysYmd(from, -1)}T00:00:00.000Z`);
+    const end = new Date(`${addDaysYmd(to, 2)}T00:00:00.000Z`);
+    const inRange = { $gte: start, $lt: end };
+
+    const shipments = await Shipment.find({
+      isDeleted: { $ne: true },
+      status: { $ne: "cancelled" },
+      $or: [
+        { shippingDate: inRange },
+        { eta: inRange },
+        { "ops.requestedAt": inRange },
+        { "ops.deadlines.at": inRange },
+        { "ops.deadlines.customerDueAt": inRange },
+      ],
+    })
+      .select("referenceNo mode serviceType status shippingDate eta ports ops shipper consignee customer")
+      .populate("customer", "fullname")
+      .lean();
+
+    const now = Date.now();
+    const items = [];
+    const push = (date, base) => {
+      const t = londonYmdHm(date);
+      if (!t || t.ymd < from || t.ymd > to) return;
+      items.push({ date: t.ymd, time: t.hm, ...base });
+    };
+
+    for (const s of shipments) {
+      const ref = s.referenceNo || "ELX";
+      const air = s.serviceType === "air_freight" || /air/i.test(String(s.mode || ""));
+      const route = [s.ports?.originPort, s.ports?.destinationPort].filter(Boolean).join(" → ");
+      const common = {
+        shipmentId: String(s._id),
+        referenceNo: ref,
+        customer: s.customer?.fullname || s.shipper?.name || "",
+        route,
+        mode: air ? "air" : "sea",
+        shipmentStatus: s.status,
+        source: "shipment",
+      };
+
+      if (s.shippingDate) {
+        push(s.shippingDate, {
+          ...common,
+          id: `${s._id}-etd`,
+          title: `${air ? "Departs" : "Sails"} – ${ref}`,
+          category: "milestone",
+        });
+      }
+      if (s.eta) {
+        push(s.eta, { ...common, id: `${s._id}-eta`, title: `ETA – ${ref}`, category: "milestone" });
+      }
+      if (s.ops?.requestedAt) {
+        push(s.ops.requestedAt, {
+          ...common,
+          id: `${s._id}-box`,
+          title: `Empty box to customer – ${ref}`,
+          category: "milestone",
+        });
+      }
+      for (const dl of s.ops?.deadlines || []) {
+        if (!dl?.at) continue;
+        const done = Boolean(dl.completedAt);
+        const actionable = ACTION_DEADLINES.includes(dl.type);
+        const dlId = String(dl._id || `${dl.type}-${dl.at}`);
+        push(dl.at, {
+          ...common,
+          id: `${s._id}-dl-${dlId}`,
+          title: `${DEADLINE_NAMES[dl.type] || "Deadline"} – ${ref}`,
+          category: actionable ? "deadline" : "milestone",
+          location: dl.location || "",
+          done: actionable ? done : false,
+          overdue: actionable && !done && new Date(dl.at).getTime() < now,
+        });
+        if (dl.customerDueAt && CUSTOMER_ASK[dl.type]) {
+          push(dl.customerDueAt, {
+            ...common,
+            id: `${s._id}-cd-${dlId}`,
+            title: `Customer: ${CUSTOMER_ASK[dl.type]} – ${ref}`,
+            category: "customer_due",
+            done,
+            overdue: !done && new Date(dl.customerDueAt).getTime() < now,
+          });
+        }
+      }
+    }
+
+    // Manual events (old copies made by "Sync from shipments" are left out:
+    // the live items above replace them)
+    const manual = await CalendarEvent.find({
+      date: { $gte: from, $lte: to },
+      source: { $ne: "shipment" },
+    })
+      .sort({ date: 1, time: 1 })
+      .lean();
+    for (const e of manual) {
+      items.push({
+        id: String(e._id),
+        date: e.date,
+        time: e.time || "",
+        title: e.title,
+        meta: e.meta || "",
+        tag: e.tag || "Operations",
+        category: "event",
+        source: "manual",
+        shipmentId: e.shipmentId ? String(e.shipmentId) : null,
+        editable: true,
+      });
+    }
+
+    // Public holidays (UK and/or Ghana) only when asked for
+    const wanted = asStr(req.query.holidays)
+      .toUpperCase()
+      .split(",")
+      .map((c) => c.trim())
+      .filter((c) => c === "GB" || c === "GH");
+    const years = [...new Set([Number(from.slice(0, 4)), Number(to.slice(0, 4))])];
+    for (const c of wanted) {
+      for (const y of years) {
+        for (const h of await fetchHolidays(c, y)) {
+          if (h.date >= from && h.date <= to) items.push(h);
+        }
+      }
+    }
+
+    items.sort((a, b) =>
+      a.date === b.date
+        ? (a.time || "99:99").localeCompare(b.time || "99:99")
+        : a.date.localeCompare(b.date),
+    );
+
+    return res.json({ from, to, items });
+  } catch (err) {
+    console.error("Calendar feed error:", err);
+    return res.status(500).json({ message: "Failed to load calendar", error: err.message });
+  }
+}
+
 module.exports = {
+  getFeed,
   listEvents,
   createEvent,
   updateEvent,

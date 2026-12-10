@@ -1,884 +1,599 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import PageShell from "../components/PageShell";
+import { authRequest } from "../requestMethods";
 
-const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || "http://localhost:8000"
-).replace(/\/+$/, "");
+// ---------------- Categories & filters ----------------
 
-const ADMIN_TOKEN_KEY = "elx_admin_token";
-const LEGACY_TOKEN_KEY = "token"; // change to "accessToken" if that's what you store
+const CATEGORIES = {
+  milestone: { label: "Shipment dates", chip: "bg-sky-500/15 text-sky-200 border-sky-400/30", dot: "bg-sky-400" },
+  deadline: { label: "Agent cut-offs", chip: "bg-amber-500/15 text-amber-100 border-amber-400/40", dot: "bg-amber-400" },
+  customer_due: { label: "Customer due dates", chip: "bg-violet-500/15 text-violet-100 border-violet-400/30", dot: "bg-violet-400" },
+  event: { label: "My events", chip: "bg-[#FFA500]/15 text-orange-100 border-[#FFA500]/40", dot: "bg-[#FFA500]" },
+  holiday: { label: "Holidays", chip: "bg-white/5 text-gray-400 border-white/10", dot: "bg-gray-500" },
+};
 
-function getStoredToken() {
-  return (
-    localStorage.getItem(ADMIN_TOKEN_KEY) ||
-    localStorage.getItem(LEGACY_TOKEN_KEY) ||
-    null
-  );
+const DEFAULT_FILTERS = {
+  milestone: true,
+  deadline: true,
+  customer_due: true,
+  event: true,
+  holidayGB: false,
+  holidayGH: false,
+};
+const FILTER_KEY = "elx_calendar_filters";
+
+function readFilters() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FILTER_KEY) || "null");
+    return saved ? { ...DEFAULT_FILTERS, ...saved } : DEFAULT_FILTERS;
+  } catch {
+    return DEFAULT_FILTERS;
+  }
 }
 
-const Chip = ({ children }) => (
-  <span className="text-[11px] px-3 py-1 rounded-full bg-white/5 text-gray-200 border border-white/10">
-    {children}
-  </span>
+// ---------------- Date helpers (local dates, Monday-first weeks) ----------------
+
+const pad = (n) => String(n).padStart(2, "0");
+const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseYmd = (s) => {
+  const [y, m, d] = String(s).split("-").map(Number);
+  return new Date(y, (m || 1) - 1, d || 1);
+};
+const startOfMonth = (d) => new Date(d.getFullYear(), d.getMonth(), 1);
+const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1);
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+
+function monthGrid(month) {
+  const first = startOfMonth(month);
+  const offset = (first.getDay() + 6) % 7; // Monday = 0
+  const start = addDays(first, -offset);
+  return Array.from({ length: 42 }, (_, i) => addDays(start, i));
+}
+
+const fmtDayLong = (s) =>
+  parseYmd(s).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+const fmtMonth = (d) => d.toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+
+// ---------------- Small UI pieces ----------------
+
+const Btn = ({ variant = "ghost", className = "", ...props }) => (
+  <button
+    type="button"
+    {...props}
+    className={`rounded-xl px-3.5 py-2 text-[13px] font-semibold transition disabled:opacity-50 disabled:cursor-not-allowed ${
+      variant === "primary"
+        ? "bg-[#FFA500] text-[#0B1118] hover:brightness-110"
+        : variant === "danger"
+          ? "bg-red-500/15 text-red-200 border border-red-400/30 hover:bg-red-500/25"
+          : "bg-white/5 text-gray-100 border border-white/10 hover:bg-white/10"
+    } ${className}`}
+  />
 );
 
-const Button = ({ variant = "ghost", ...props }) => {
-  const base =
-    "rounded-xl px-4 py-2.5 text-[13px] font-semibold transition-all active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed";
-  const styles =
-    variant === "primary"
-      ? "bg-[#FFA500] text-[#0B1118] hover:brightness-110"
-      : "bg-white/5 text-gray-100 hover:bg-white/10 border border-white/10";
+function ItemChip({ item, onOpen, compact = false }) {
+  const cat = CATEGORIES[item.category] || CATEGORIES.event;
+  const state = item.overdue
+    ? "bg-red-500/20 text-red-100 border-red-400/50"
+    : item.done
+      ? "bg-emerald-500/10 text-emerald-200/70 border-emerald-400/20 line-through"
+      : cat.chip;
+  // "VGM cut-off – ELX-FCL-261207-0001" -> what = "VGM cut-off", ref = "FCL-261207-0001"
+  const [whatRaw, refRaw] = String(item.title || "").split(" – ");
+  const what = String(whatRaw || "").replace(/^Customer: /, "");
+  const ref = refRaw ? refRaw.replace(/^ELX-/, "") : "";
+  const mark = item.overdue ? "⚠ " : item.done ? "✓ " : "";
+
+  if (compact) {
+    return (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpen(item);
+        }}
+        title={item.title}
+        className={`w-full text-left rounded-md border px-1.5 py-0.5 text-[10px] leading-tight ${state} hover:brightness-125`}
+      >
+        <span className="block truncate font-semibold">
+          {mark}
+          {item.category === "customer_due" ? "◆ " : ""}
+          {what}
+        </span>
+        {ref || item.time ? (
+          <span className="block truncate opacity-70">
+            {item.time}
+            {item.time && ref ? " · " : ""}
+            {ref}
+          </span>
+        ) : null}
+      </button>
+    );
+  }
+
   return (
     <button
-      {...props}
-      className={`${base} ${styles} ${props.className || ""}`}
-    />
+      type="button"
+      onClick={() => onOpen(item)}
+      title={item.title}
+      className={`w-full text-left rounded-md border px-1.5 py-1 text-[11px] truncate ${state} hover:brightness-125`}
+    >
+      {item.time ? <span className="opacity-70 mr-1">{item.time}</span> : null}
+      {mark}
+      {item.title}
+    </button>
   );
-};
+}
 
-const Card = ({ title, subtitle, children, right }) => (
-  <div className="rounded-2xl bg-[#0F1720] border border-white/5 shadow-xl">
-    <div className="p-5 border-b border-white/5 flex items-start justify-between gap-4">
-      <div>
-        <h3 className="text-white font-semibold text-[14px]">{title}</h3>
-        {subtitle ? (
-          <p className="text-gray-400 text-[12px] mt-1">{subtitle}</p>
-        ) : null}
-      </div>
-      {right ? <div className="shrink-0">{right}</div> : null}
-    </div>
-    <div className="p-5">{children}</div>
-  </div>
-);
-
-const Modal = ({ open, title, subtitle, children, onClose, footer }) => {
-  if (!open) return null;
+function Modal({ title, onClose, children, footer }) {
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center">
-      <div
-        className="absolute inset-0 bg-black/60"
-        onClick={onClose}
-        role="button"
-        tabIndex={0}
-      />
-      <div className="relative w-full sm:w-[560px] max-h-[85vh] overflow-auto rounded-t-3xl sm:rounded-3xl bg-[#0F1720] border border-white/10 shadow-2xl">
-        <div className="p-5 border-b border-white/10">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <p className="text-white font-semibold text-[15px]">{title}</p>
-              {subtitle ? (
-                <p className="text-gray-400 text-[12px] mt-1">{subtitle}</p>
-              ) : null}
-            </div>
-            <Button onClick={onClose}>Close</Button>
-          </div>
+      <div className="absolute inset-0 bg-black/60" onClick={onClose} aria-hidden />
+      <div className="relative w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl bg-[#0F1720] border border-white/10 shadow-2xl">
+        <div className="p-5 border-b border-white/5 flex items-start justify-between gap-4">
+          <h3 className="text-white font-semibold text-[15px]">{title}</h3>
+          <button type="button" onClick={onClose} className="text-gray-400 hover:text-white text-lg leading-none" aria-label="Close">
+            ×
+          </button>
         </div>
-        <div className="p-5">{children}</div>
-        {footer ? (
-          <div className="p-5 border-t border-white/10">{footer}</div>
-        ) : null}
+        <div className="p-5 space-y-3 text-[13px] text-gray-200">{children}</div>
+        {footer ? <div className="p-5 border-t border-white/5 flex flex-wrap justify-end gap-2">{footer}</div> : null}
       </div>
     </div>
   );
-};
-
-function fmtYmd(d) {
-  return d.toISOString().slice(0, 10);
 }
 
-function safeTime(t) {
-  const s = String(t || "").trim();
-  return s ? s : "All day";
-}
+const inputCls =
+  "w-full rounded-xl bg-[#0B1118] border border-white/10 px-3 py-2 text-sm text-white outline-none focus:ring-2 focus:ring-[#FFA500]/40";
 
-function normKind(k) {
-  return String(k || "event")
-    .trim()
-    .toLowerCase();
-}
-
-function addDaysYmd(ymd, days) {
-  const dt = new Date(`${ymd}T00:00:00.000Z`);
-  if (Number.isNaN(dt.getTime())) return ymd;
-  dt.setUTCDate(dt.getUTCDate() + Number(days || 0));
-  return fmtYmd(dt);
-}
-
-async function apiRequest(path, { method = "GET", body, headers } = {}) {
-  const token = getStoredToken();
-
-  const res = await fetch(`${API_BASE_URL}${path}`, {
-    method,
-    headers: {
-      ...(body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...(headers || {}),
-    },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
-
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data?.message || "Request failed");
-  return data;
-}
-
-function mapDbEventToUi(e) {
-  return {
-    id: e._id,
-    date: e.date,
-    time: e.time || "",
-    title: e.title,
-    meta: e.meta || "",
-    tag: e.tag || "Operations",
-    kind: normKind(e.kind || "event"),
-    source: e.source || "manual",
-    shipmentId: e.shipmentId || null,
-    raw: e,
-  };
-}
-
-// De-dupe key used only on the client for bulk actions
-function keyFor({ date, title, shipmentId }) {
-  return `${date}||${String(title || "")
-    .trim()
-    .toLowerCase()}||${String(shipmentId || "")}`;
-}
+// ---------------- Page ----------------
 
 export default function Calendar() {
-  const [view, setView] = useState("agenda");
-
-  const [events, setEvents] = useState([]);
-  const [holidays, setHolidays] = useState([]);
+  const todayStr = ymd(new Date());
+  const [view, setView] = useState("month"); // month | agenda
+  const [month, setMonth] = useState(() => startOfMonth(new Date()));
+  const [selectedDay, setSelectedDay] = useState(todayStr);
+  const [filters, setFilters] = useState(readFilters);
+  const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [banner, setBanner] = useState({ type: "info", text: "" });
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [openItem, setOpenItem] = useState(null);
+  const [editing, setEditing] = useState(null); // { id?, title, date, time, meta }
+  const [saving, setSaving] = useState(false);
 
-  const [openEvent, setOpenEvent] = useState(null);
+  const grid = useMemo(() => monthGrid(month), [month]);
+  const range = useMemo(() => ({ from: ymd(grid[0]), to: ymd(grid[grid.length - 1]) }), [grid]);
 
-  const [createOpen, setCreateOpen] = useState(false);
-  const [createForm, setCreateForm] = useState({
-    title: "",
-    date: fmtYmd(new Date()),
-    time: "",
-    tag: "Operations",
-    meta: "",
-    kind: "event",
-  });
-
-  // Window includes look-back for operational context
-  const range = useMemo(() => {
-    const now = new Date();
-    const from = new Date(Date.now() - 7 * 24 * 3600 * 1000); // 7 days back
-    const to = new Date(Date.now() + 14 * 24 * 3600 * 1000); // 14 days ahead
-    return { from: fmtYmd(from), to: fmtYmd(to), today: fmtYmd(now) };
-  }, []);
-
-  const visible = useMemo(() => {
-    const all = [...events, ...holidays];
-
-    if (view === "milestones") {
-      return all.filter((e) => {
-        const k = normKind(e.kind);
-        return k === "milestone" || k === "reminder";
-      });
-    }
-
-    return all;
-  }, [events, holidays, view]);
-
-  const load = async ({ quiet = true } = {}) => {
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
     try {
-      setLoading(true);
-
-      const [db, hol] = await Promise.all([
-        apiRequest(
-          `/api/v1/admin/calendar/events?from=${range.from}&to=${range.to}`,
-        ),
-        apiRequest(
-          `/api/v1/admin/calendar/holidays?country=GB&year=${new Date().getFullYear()}`,
-        ),
-      ]);
-
-      setEvents(Array.isArray(db) ? db.map(mapDbEventToUi) : []);
-      setHolidays(
-        (hol?.items || []).map((h) => ({
-          id: h._id,
-          date: h.date,
-          time: "",
-          title: h.title,
-          meta: h.meta || "",
-          tag: "Holiday",
-          kind: "holiday",
-          source: "holiday",
-          shipmentId: null,
-          raw: h,
-        })),
+      const hol = [filters.holidayGB && "GB", filters.holidayGH && "GH"].filter(Boolean).join(",");
+      const res = await authRequest.get(
+        `/admin/calendar/feed?from=${range.from}&to=${range.to}${hol ? `&holidays=${hol}` : ""}`,
       );
-
-      if (!quiet && banner.type !== "success") {
-        // no-op; we keep banners stable to avoid “reset to nothing” feel
-      }
-    } catch (e) {
-      setBanner({
-        type: "error",
-        text: e.message || "Failed to load calendar",
-      });
+      setItems(Array.isArray(res.data?.items) ? res.data.items : []);
+    } catch (err) {
+      setError(err.response?.data?.message || "Could not load the calendar.");
     } finally {
       setLoading(false);
     }
-  };
+  }, [range.from, range.to, filters.holidayGB, filters.holidayGH]);
 
   useEffect(() => {
-    load({ quiet: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    load();
+  }, [load]);
 
-  const onOpen = (e) => setOpenEvent(e);
-
-  /**
-   * ✅ NEW BEHAVIOUR:
-   * Create task = same-day “Action today” reminder (NOT 1 day before).
-   * This is deliberately different from shipment sync reminders.
-   */
-  const onCreateTask = async (e) => {
+  useEffect(() => {
     try {
-      setLoading(true);
+      localStorage.setItem(FILTER_KEY, JSON.stringify(filters));
+    } catch {
+      /* storage unavailable – filters just won't be remembered */
+    }
+  }, [filters]);
 
-      const today = range.today;
+  const visibleItems = useMemo(
+    () =>
+      items.filter((i) =>
+        i.category === "holiday" ? true : filters[i.category] !== false,
+      ),
+    [items, filters],
+  );
 
-      await apiRequest(`/api/v1/admin/calendar/events`, {
-        method: "POST",
-        body: {
-          title: `Action today — ${e.title}`,
-          date: today,
-          time: "", // all-day action prompt
-          tag: "Operations",
-          meta: `Created from: ${e.title} (${e.date} • ${safeTime(e.time)}). ${
-            e.meta ? `Notes: ${e.meta}` : ""
-          }`.trim(),
-          kind: "reminder",
-          source: "manual",
-          shipmentId: e.shipmentId || null,
-        },
-      });
+  const byDay = useMemo(() => {
+    const map = new Map();
+    for (const i of visibleItems) {
+      if (!map.has(i.date)) map.set(i.date, []);
+      map.get(i.date).push(i);
+    }
+    return map;
+  }, [visibleItems]);
 
-      setBanner({
-        type: "success",
-        text: "Task created for today (all-day action).",
-      });
+  const overdue = useMemo(() => visibleItems.filter((i) => i.overdue), [visibleItems]);
 
-      await load({ quiet: true });
+  const monthKey = `${month.getFullYear()}-${pad(month.getMonth() + 1)}`;
+  const agendaDays = useMemo(
+    () => [...byDay.keys()].filter((d) => d.startsWith(monthKey)).sort(),
+    [byDay, monthKey],
+  );
+
+  const goToDate = (dateStr) => {
+    setMonth(startOfMonth(parseYmd(dateStr)));
+    setSelectedDay(dateStr);
+  };
+
+  // ----- manual events -----
+  const openNew = (dateStr) =>
+    setEditing({ title: "", date: dateStr || selectedDay || todayStr, time: "", meta: "" });
+
+  const saveEvent = async () => {
+    if (!editing.title.trim() || !editing.date) {
+      setError("Title and date are required.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const body = {
+        title: editing.title.trim(),
+        date: editing.date,
+        time: editing.time || "",
+        meta: editing.meta || "",
+        kind: "event",
+        source: "manual",
+      };
+      if (editing.id) await authRequest.put(`/admin/calendar/events/${editing.id}`, body);
+      else await authRequest.post("/admin/calendar/events", body);
+      const savedDate = editing.date;
+      setEditing(null);
+      setOpenItem(null);
+      // Jump to the event's date so it's always in view after saving
+      goToDate(savedDate);
+      setNotice(`${editing.id ? "Event updated" : "Event added"} for ${fmtDayLong(savedDate)}.`);
+      if (startOfMonth(parseYmd(savedDate)).getTime() === month.getTime()) await load();
     } catch (err) {
-      setBanner({
-        type: "error",
-        text: err.message || "Failed to create task",
-      });
+      setError(err.response?.data?.message || "Could not save the event.");
     } finally {
-      setLoading(false);
+      setSaving(false);
     }
   };
 
-  const onAddEvent = () => {
-    setCreateForm({
-      title: "",
-      date: fmtYmd(new Date()),
-      time: "",
-      tag: "Operations",
-      meta: "",
-      kind: "event",
-    });
-    setCreateOpen(true);
-  };
-
-  const submitCreate = async () => {
+  const deleteEvent = async (item) => {
+    if (!window.confirm(`Delete “${item.title}”?`)) return;
     try {
-      if (!createForm.title.trim() || !createForm.date.trim()) {
-        setBanner({ type: "error", text: "Title and date are required." });
-        return;
-      }
-
-      setLoading(true);
-
-      await apiRequest(`/api/v1/admin/calendar/events`, {
-        method: "POST",
-        body: {
-          title: createForm.title.trim(),
-          date: createForm.date.trim(),
-          time:
-            normKind(createForm.kind) === "reminder"
-              ? ""
-              : (createForm.time || "").trim(),
-          tag: (createForm.tag || "").trim() || "Operations",
-          meta: (createForm.meta || "").trim(),
-          kind: normKind(createForm.kind),
-          source: "manual",
-        },
-      });
-
-      setCreateOpen(false);
-      setBanner({ type: "success", text: "Event created." });
-      await load({ quiet: true });
+      await authRequest.delete(`/admin/calendar/events/${item.id}`);
+      setOpenItem(null);
+      setNotice("Event deleted.");
+      await load();
     } catch (err) {
-      setBanner({
-        type: "error",
-        text: err.message || "Failed to create event",
-      });
-    } finally {
-      setLoading(false);
+      setError(err.response?.data?.message || "Could not delete the event.");
     }
   };
 
-  const onSync = async () => {
-    try {
-      setLoading(true);
-      const r = await apiRequest(`/api/v1/admin/calendar/sync-from-shipments`, {
-        method: "POST",
-      });
+  const toggle = (key) => setFilters((f) => ({ ...f, [key]: !f[key] }));
+  const filterBtn = (key, label, dot) => (
+    <button
+      key={key}
+      type="button"
+      onClick={() => toggle(key)}
+      aria-pressed={Boolean(filters[key])}
+      className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
+        filters[key] ? "border-white/25 bg-white/10 text-white" : "border-white/10 text-gray-500 hover:text-gray-300"
+      }`}
+    >
+      <span className={`h-2 w-2 rounded-full ${filters[key] ? dot : "bg-gray-600"}`} />
+      {label}
+    </button>
+  );
 
-      setBanner({
-        type: "success",
-        text: `Synced from shipments. Created ${r?.createdCount ?? 0} events.`,
-      });
-      await load({ quiet: true });
-    } catch (err) {
-      setBanner({ type: "error", text: err.message || "Sync failed" });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const onExportIcal = async () => {
-    try {
-      setLoading(true);
-
-      const token = getStoredToken();
-      if (!token) {
-        setBanner({
-          type: "error",
-          text: "Missing token. Please log in again.",
-        });
-        return;
-      }
-
-      const url = `${API_BASE_URL}/api/v1/admin/calendar/ical?from=${range.from}&to=${range.to}`;
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-
-      if (!res.ok) throw new Error("Failed to export iCal");
-
-      const blob = await res.blob();
-      const dlUrl = window.URL.createObjectURL(blob);
-
-      const a = document.createElement("a");
-      a.href = dlUrl;
-      a.download = "ellcworth.ics";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-
-      window.URL.revokeObjectURL(dlUrl);
-
-      setBanner({ type: "success", text: "iCal exported." });
-    } catch (err) {
-      setBanner({ type: "error", text: err.message || "Export failed" });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  /**
-   * ✅ NEW BEHAVIOUR:
-   * Set reminders = bulk create reminders 3 DAYS BEFORE each milestone.
-   * (Different from sync which does docs-check 7 days before ETD.)
-   */
-  const onSetReminders = async () => {
-    try {
-      setLoading(true);
-
-      const milestones = events.filter((e) => normKind(e.kind) === "milestone");
-      if (milestones.length === 0) {
-        setBanner({
-          type: "info",
-          text: "No milestones in window. Sync from shipments or create a milestone first.",
-        });
-        return;
-      }
-
-      // Build existing reminder keys from what we currently have loaded
-      const existing = new Set(
-        events
-          .filter((e) => normKind(e.kind) === "reminder")
-          .map((r) =>
-            keyFor({
-              date: r.date,
-              title: r.title,
-              shipmentId: r.shipmentId,
-            }),
-          ),
-      );
-
-      let created = 0;
-      let skipped = 0;
-
-      for (const m of milestones) {
-        const reminderYmd = addDaysYmd(m.date, -3);
-        const title = `Reminder (3 days) — ${m.title}`;
-
-        const k = keyFor({
-          date: reminderYmd,
-          title,
-          shipmentId: m.shipmentId || null,
-        });
-
-        if (existing.has(k)) {
-          skipped += 1;
-          continue;
-        }
-
-        await apiRequest(`/api/v1/admin/calendar/events`, {
-          method: "POST",
-          body: {
-            title,
-            date: reminderYmd,
-            time: "",
-            tag: "Compliance",
-            meta: `Auto reminder: 3 days before → ${m.title}`,
-            kind: "reminder",
-            source: "manual",
-            shipmentId: m.shipmentId || null,
-          },
-        });
-
-        existing.add(k);
-        created += 1;
-      }
-
-      setBanner({
-        type: "success",
-        text: `Reminders set: created ${created}, skipped ${skipped} existing.`,
-      });
-
-      await load({ quiet: true });
-    } catch (err) {
-      setBanner({
-        type: "error",
-        text: err.message || "Failed to set reminders",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const onDeleteEvent = async (e) => {
-    if (!e || e.source === "holiday") return;
-
-    const ok = window.confirm(
-      `Delete this calendar item?\n\n${e.title}\n${e.date} • ${safeTime(
-        e.time,
-      )}`,
-    );
-    if (!ok) return;
-
-    try {
-      setLoading(true);
-      await apiRequest(`/api/v1/admin/calendar/events/${e.id}`, {
-        method: "DELETE",
-      });
-
-      setBanner({ type: "success", text: "Event deleted." });
-      setOpenEvent(null);
-      await load({ quiet: true });
-    } catch (err) {
-      setBanner({
-        type: "error",
-        text: err.message || "Delete failed.",
-      });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const bannerStyles =
-    banner.type === "error"
-      ? "bg-red-500/10 border-red-500/20 text-red-200"
-      : banner.type === "success"
-        ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-200"
-        : "bg-white/5 border-white/10 text-gray-200";
+  const selectedItems = byDay.get(selectedDay) || [];
 
   return (
     <div className="min-h-[calc(100dvh-64px)] bg-[#0B1118]">
       <PageShell
         title="Calendar"
-        subtitle="Operational scheduling for cut-offs, ETDs/ETAs, collections, and document deadlines."
+        subtitle="Sailings, flights, ETAs, agent cut-offs and customer due dates – read live from your shipments."
         right={
           <div className="flex gap-2">
-            <Button
-              variant={view === "agenda" ? "primary" : "ghost"}
-              onClick={() => setView("agenda")}
-              disabled={loading}
-            >
+            <Btn variant={view === "month" ? "primary" : "ghost"} onClick={() => setView("month")}>
+              Month
+            </Btn>
+            <Btn variant={view === "agenda" ? "primary" : "ghost"} onClick={() => setView("agenda")}>
               Agenda
-            </Button>
-            <Button
-              variant={view === "milestones" ? "primary" : "ghost"}
-              onClick={() => setView("milestones")}
-              disabled={loading}
-            >
-              Milestones
-            </Button>
+            </Btn>
+            <Btn variant="primary" onClick={() => openNew()}>
+              + New event
+            </Btn>
           </div>
         }
       >
-        {banner.text ? (
-          <div className={`mb-4 p-3 rounded-2xl border ${bannerStyles}`}>
-            <p className="text-[12px]">{banner.text}</p>
+        {/* Toolbar */}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <Btn onClick={() => setMonth((m) => addMonths(m, -1))} aria-label="Previous month">
+              ◀
+            </Btn>
+            <Btn onClick={() => goToDate(todayStr)}>Today</Btn>
+            <Btn onClick={() => setMonth((m) => addMonths(m, 1))} aria-label="Next month">
+              ▶
+            </Btn>
+            <h2 className="ml-2 text-white font-semibold text-[16px]">{fmtMonth(month)}</h2>
+            {loading ? <span className="text-[11px] text-gray-500">Loading…</span> : null}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {["milestone", "deadline", "customer_due", "event"].map((k) =>
+              filterBtn(k, CATEGORIES[k].label, CATEGORIES[k].dot),
+            )}
+            {filterBtn("holidayGB", "UK holidays", "bg-gray-400")}
+            {filterBtn("holidayGH", "Ghana holidays", "bg-gray-400")}
+          </div>
+        </div>
+
+        {error ? (
+          <div className="mb-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-[12px] text-red-100">{error}</div>
+        ) : null}
+        {notice ? (
+          <div className="mb-3 flex items-center justify-between rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3 py-2 text-[12px] text-emerald-100">
+            <span>{notice}</span>
+            <button type="button" onClick={() => setNotice("")} className="text-emerald-200/70 hover:text-white">
+              ×
+            </button>
           </div>
         ) : null}
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-2">
-            <Card
-              title={view === "agenda" ? "Upcoming agenda" : "Key milestones"}
-              subtitle={`Window: ${range.from} → ${range.to}`}
-              right={
-                <div className="flex items-center gap-2">
-                  <Chip>Ops window</Chip>
-                  <Button
-                    onClick={() => load({ quiet: true })}
-                    disabled={loading}
-                  >
-                    Refresh
-                  </Button>
-                </div>
-              }
-            >
-              {loading ? (
-                <div className="p-4 rounded-2xl bg-[#0B1118] border border-white/10">
-                  <p className="text-gray-300 text-[13px]">Loading…</p>
-                </div>
-              ) : null}
+        {/* Needs attention */}
+        {overdue.length ? (
+          <div className="mb-4 rounded-2xl border border-red-400/40 bg-red-500/10 p-3">
+            <p className="text-[12px] font-semibold text-red-100 mb-2">
+              ⚠ {overdue.length} overdue {overdue.length === 1 ? "item" : "items"} in this view
+            </p>
+            <div className="grid gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+              {overdue.map((i) => (
+                <ItemChip key={i.id} item={i} onOpen={setOpenItem} />
+              ))}
+            </div>
+          </div>
+        ) : null}
 
-              <div className="space-y-3">
-                {visible.length === 0 && !loading ? (
-                  <div className="p-4 rounded-2xl bg-[#0B1118] border border-white/10">
-                    <p className="text-gray-300 text-[13px]">
-                      No events in window. Try syncing from shipments.
-                    </p>
-                  </div>
-                ) : null}
-
-                {visible.map((e) => (
-                  <div
-                    key={e.id}
-                    className="p-4 rounded-2xl bg-[#0B1118] border border-white/10 hover:border-[#FFA500]/25 transition"
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[#FFA500] text-[12px] font-semibold">
-                            {e.date}
-                          </span>
-                          <span className="text-gray-500 text-[12px]">•</span>
-                          <span className="text-gray-200 text-[12px]">
-                            {safeTime(e.time)}
-                          </span>
-                          <span className="ml-2">
-                            <Chip>{e.tag}</Chip>
-                          </span>
-                          <span className="ml-1">
-                            <Chip>{normKind(e.kind)}</Chip>
-                          </span>
-                        </div>
-                        <p className="text-white font-semibold text-[14px] mt-2 break-words">
-                          {e.title}
-                        </p>
-                        {e.meta ? (
-                          <p className="text-gray-400 text-[12px] mt-1 break-words">
-                            {e.meta}
-                          </p>
-                        ) : null}
-                      </div>
-
-                      <div className="flex flex-col gap-2 shrink-0">
-                        <Button
-                          className="whitespace-nowrap"
-                          onClick={() => onOpen(e)}
-                          disabled={loading}
-                        >
-                          Open
-                        </Button>
-
-                        {e.source !== "holiday" ? (
-                          <>
-                            <Button
-                              variant="primary"
-                              className="whitespace-nowrap"
-                              onClick={() => onCreateTask(e)}
-                              disabled={loading}
-                            >
-                              Create task
-                            </Button>
-                            <Button
-                              className="whitespace-nowrap"
-                              onClick={() => onDeleteEvent(e)}
-                              disabled={loading}
-                            >
-                              Delete
-                            </Button>
-                          </>
-                        ) : (
-                          <Button className="whitespace-nowrap" disabled>
-                            Holiday
-                          </Button>
-                        )}
-                      </div>
-                    </div>
+        {view === "month" ? (
+          <div className="grid grid-cols-1 xl:grid-cols-[1fr_320px] gap-4">
+            {/* Month grid */}
+            <div className="rounded-2xl bg-[#0F1720] border border-white/5 overflow-hidden">
+              <div className="grid grid-cols-7 border-b border-white/5 text-[11px] font-semibold uppercase tracking-wider text-gray-500">
+                {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => (
+                  <div key={d} className="px-2 py-2">
+                    {d}
                   </div>
                 ))}
               </div>
-
-              <p className="text-[11px] text-gray-500 mt-4">
-                Sync creates ETD/ETA milestones + “Docs check” reminders 7 days
-                before ETD. Create task creates a same-day action prompt. Set
-                reminders creates 3-day reminders for milestones.
-              </p>
-            </Card>
-          </div>
-
-          <Card title="Quick actions" subtitle="Move like a pro">
-            <div className="space-y-2">
-              <Button
-                variant="primary"
-                className="w-full"
-                onClick={onAddEvent}
-                disabled={loading}
-              >
-                Add event
-              </Button>
-              <Button className="w-full" onClick={onSync} disabled={loading}>
-                Sync from shipments
-              </Button>
-              <Button
-                className="w-full"
-                onClick={onExportIcal}
-                disabled={loading}
-              >
-                Export iCal
-              </Button>
-              <Button
-                className="w-full"
-                onClick={onSetReminders}
-                disabled={loading}
-              >
-                Set reminders (3 days)
-              </Button>
-            </div>
-
-            <div className="mt-5 p-4 rounded-2xl bg-white/5 border border-white/10">
-              <p className="text-gray-100 text-[13px] font-semibold">Policy</p>
-              <p className="text-gray-400 text-[12px] mt-1">
-                Any event creation writes to{" "}
-                <span className="text-[#FFA500]">All logs</span> for audit.
-              </p>
-            </div>
-          </Card>
-        </div>
-      </PageShell>
-
-      {/* Open event modal */}
-      <Modal
-        open={!!openEvent}
-        title={openEvent?.title || "Event"}
-        subtitle={
-          openEvent
-            ? `${openEvent.date} • ${safeTime(openEvent.time)} • ${
-                openEvent.tag
-              }`
-            : ""
-        }
-        onClose={() => setOpenEvent(null)}
-        footer={
-          openEvent?.source !== "holiday" ? (
-            <div className="flex gap-2 justify-between">
-              <Button onClick={() => setOpenEvent(null)} disabled={loading}>
-                Close
-              </Button>
-
-              <div className="flex gap-2">
-                <Button
-                  onClick={() => onDeleteEvent(openEvent)}
-                  disabled={loading}
-                >
-                  Delete
-                </Button>
-                <Button
-                  variant="primary"
-                  onClick={() => {
-                    const current = openEvent;
-                    setOpenEvent(null);
-                    onCreateTask(current);
-                  }}
-                  disabled={loading}
-                >
-                  Create task
-                </Button>
+              <div className="grid grid-cols-7">
+                {grid.map((d) => {
+                  const key = ymd(d);
+                  const inMonth = d.getMonth() === month.getMonth();
+                  const dayItems = byDay.get(key) || [];
+                  const isToday = key === todayStr;
+                  const isSel = key === selectedDay;
+                  const hasOverdue = dayItems.some((i) => i.overdue);
+                  return (
+                    <div
+                      key={key}
+                      onClick={() => setSelectedDay(key)}
+                      onDoubleClick={() => openNew(key)}
+                      className={`min-h-[116px] border-b border-r border-white/5 p-1.5 cursor-pointer transition ${
+                        inMonth ? "" : "opacity-40"
+                      } ${isSel ? "bg-white/[0.06] ring-1 ring-inset ring-[#FFA500]/60" : "hover:bg-white/[0.03]"}`}
+                    >
+                      <div className="flex items-center justify-between mb-1">
+                        <span
+                          className={`text-[11px] font-semibold ${
+                            isToday ? "rounded-full bg-[#FFA500] text-[#0B1118] px-1.5" : "text-gray-400"
+                          }`}
+                        >
+                          {d.getDate()}
+                        </span>
+                        {hasOverdue ? <span className="h-1.5 w-1.5 rounded-full bg-red-400" /> : null}
+                      </div>
+                      <div className="space-y-0.5">
+                        {dayItems.slice(0, 3).map((i) => (
+                          <ItemChip key={i.id} item={i} onOpen={setOpenItem} compact />
+                        ))}
+                        {dayItems.length > 3 ? (
+                          <p className="text-[10px] text-gray-400 pl-1">+{dayItems.length - 3} more</p>
+                        ) : null}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
-          ) : (
-            <div className="flex gap-2">
-              <Button onClick={() => setOpenEvent(null)} disabled={loading}>
-                Close
-              </Button>
+
+            {/* Selected day */}
+            <div className="rounded-2xl bg-[#0F1720] border border-white/5 p-4 h-fit">
+              <div className="flex items-start justify-between gap-2 mb-3">
+                <div>
+                  <p className="text-[11px] uppercase tracking-wider text-gray-500">Selected day</p>
+                  <p className="text-white font-semibold text-[14px]">{fmtDayLong(selectedDay)}</p>
+                </div>
+                <Btn onClick={() => openNew(selectedDay)} className="!px-2.5 !py-1.5 text-[12px]">
+                  + Add
+                </Btn>
+              </div>
+              {selectedItems.length ? (
+                <div className="space-y-1.5">
+                  {selectedItems.map((i) => (
+                    <ItemChip key={i.id} item={i} onOpen={setOpenItem} />
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[12px] text-gray-500">Nothing scheduled. Double-click a day to add an event.</p>
+              )}
             </div>
-          )
-        }
-      >
-        <div className="space-y-3">
-          <div className="rounded-2xl bg-[#0B1118] border border-white/10 p-4">
-            <p className="text-gray-300 text-[12px]">Kind</p>
-            <p className="text-white text-[13px] font-semibold">
-              {normKind(openEvent?.kind) || "event"}
-            </p>
           </div>
+        ) : (
+          /* Agenda for the month */
+          <div className="rounded-2xl bg-[#0F1720] border border-white/5 p-4 space-y-4">
+            {agendaDays.length ? (
+              agendaDays.map((day) => (
+                <div key={day} className={day < todayStr ? "opacity-60" : ""}>
+                  <p className={`text-[12px] font-semibold mb-1.5 ${day === todayStr ? "text-[#FFA500]" : "text-gray-300"}`}>
+                    {fmtDayLong(day)}
+                    {day === todayStr ? " · Today" : ""}
+                  </p>
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {byDay.get(day).map((i) => (
+                      <ItemChip key={i.id} item={i} onOpen={setOpenItem} />
+                    ))}
+                  </div>
+                </div>
+              ))
+            ) : (
+              <p className="text-[12px] text-gray-500">Nothing in {fmtMonth(month)} with the current filters.</p>
+            )}
+          </div>
+        )}
 
-          {openEvent?.meta ? (
-            <div className="rounded-2xl bg-[#0B1118] border border-white/10 p-4">
-              <p className="text-gray-300 text-[12px]">Notes</p>
-              <p className="text-white text-[13px]">{openEvent.meta}</p>
-            </div>
-          ) : null}
+        {/* Legend */}
+        <p className="mt-3 text-[11px] text-gray-500">
+          <span className="text-violet-300">◆</span> = something we need from the customer. Agent cut-offs turn{" "}
+          <span className="text-red-300">red</span> when overdue and{" "}
+          <span className="text-emerald-300">green</span> once ticked off in the shipment’s deadlines panel. Customer due dates are
+          set ahead of the agent’s cut-off.
+        </p>
 
-          {openEvent?.shipmentId ? (
-            <div className="rounded-2xl bg-[#0B1118] border border-white/10 p-4">
-              <p className="text-gray-300 text-[12px]">Linked shipment</p>
-              <p className="text-white text-[13px] font-semibold">
-                {String(openEvent.shipmentId)}
+        {/* Item details */}
+        {openItem && !editing ? (
+          <Modal
+            title={openItem.title}
+            onClose={() => setOpenItem(null)}
+            footer={
+              <>
+                {openItem.shipmentId && openItem.source === "shipment" ? (
+                  <Link
+                    to={`/shipments/${openItem.shipmentId}`}
+                    className="rounded-xl px-3.5 py-2 text-[13px] font-semibold bg-[#FFA500] text-[#0B1118] hover:brightness-110"
+                  >
+                    Open shipment
+                  </Link>
+                ) : null}
+                {openItem.editable ? (
+                  <>
+                    <Btn variant="danger" onClick={() => deleteEvent(openItem)}>
+                      Delete
+                    </Btn>
+                    <Btn
+                      onClick={() =>
+                        setEditing({
+                          id: openItem.id,
+                          title: openItem.title,
+                          date: openItem.date,
+                          time: openItem.time || "",
+                          meta: openItem.meta || "",
+                        })
+                      }
+                    >
+                      Edit
+                    </Btn>
+                  </>
+                ) : null}
+                <Btn onClick={() => setOpenItem(null)}>Close</Btn>
+              </>
+            }
+          >
+            <p>
+              <span className="text-gray-500">When: </span>
+              {fmtDayLong(openItem.date)}
+              {openItem.time ? `, ${openItem.time}` : " (all day)"}
+            </p>
+            <p>
+              <span className="text-gray-500">Type: </span>
+              {(CATEGORIES[openItem.category] || CATEGORIES.event).label}
+              {openItem.overdue ? <span className="ml-2 text-red-300 font-semibold">Overdue</span> : null}
+              {openItem.done ? <span className="ml-2 text-emerald-300 font-semibold">Done</span> : null}
+            </p>
+            {openItem.customer ? (
+              <p>
+                <span className="text-gray-500">Customer: </span>
+                {openItem.customer}
               </p>
-            </div>
-          ) : null}
-
-          <div className="rounded-2xl bg-[#0B1118] border border-white/10 p-4">
-            <p className="text-gray-300 text-[12px]">Source</p>
-            <p className="text-white text-[13px] font-semibold">
-              {openEvent?.source || "manual"}
-            </p>
-          </div>
-        </div>
-      </Modal>
-
-      {/* Create event modal */}
-      <Modal
-        open={createOpen}
-        title="Add calendar event"
-        subtitle="Create an operational event (stored in DB + logged)."
-        onClose={() => setCreateOpen(false)}
-        footer={
-          <div className="flex gap-2 justify-end">
-            <Button onClick={() => setCreateOpen(false)} disabled={loading}>
-              Cancel
-            </Button>
-            <Button variant="primary" onClick={submitCreate} disabled={loading}>
-              Create
-            </Button>
-          </div>
-        }
-      >
-        <div className="space-y-3">
-          <div>
-            <p className="text-gray-300 text-[12px] mb-1">Title</p>
-            <input
-              value={createForm.title}
-              onChange={(e) =>
-                setCreateForm((p) => ({ ...p, title: e.target.value }))
-              }
-              className="w-full rounded-2xl bg-[#0B1118] border border-white/10 px-4 py-3 text-white text-[13px] outline-none focus:border-[#FFA500]/40"
-              placeholder="e.g., Docs deadline — ELX-LCL-..."
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <p className="text-gray-300 text-[12px] mb-1">Date</p>
-              <input
-                type="date"
-                value={createForm.date}
-                onChange={(e) =>
-                  setCreateForm((p) => ({ ...p, date: e.target.value }))
-                }
-                className="w-full rounded-2xl bg-[#0B1118] border border-white/10 px-4 py-3 text-white text-[13px] outline-none focus:border-[#FFA500]/40"
-              />
-            </div>
-
-            <div>
-              <p className="text-gray-300 text-[12px] mb-1">
-                Time <span className="text-gray-500">(blank = all-day)</span>
+            ) : null}
+            {openItem.route ? (
+              <p>
+                <span className="text-gray-500">Route: </span>
+                {openItem.route} ({openItem.mode === "air" ? "air" : "sea"})
               </p>
+            ) : null}
+            {openItem.location ? (
+              <p>
+                <span className="text-gray-500">Location: </span>
+                {openItem.location}
+              </p>
+            ) : null}
+            {openItem.meta ? <p className="whitespace-pre-wrap text-gray-300">{openItem.meta}</p> : null}
+            {openItem.category === "deadline" || openItem.category === "customer_due" ? (
+              <p className="text-[11px] text-gray-500">
+                Tick it off in the shipment’s “Carrier booking & deadlines” panel.
+              </p>
+            ) : null}
+          </Modal>
+        ) : null}
+
+        {/* Create / edit event */}
+        {editing ? (
+          <Modal
+            title={editing.id ? "Edit event" : "New event"}
+            onClose={() => setEditing(null)}
+            footer={
+              <>
+                <Btn onClick={() => setEditing(null)}>Cancel</Btn>
+                <Btn variant="primary" onClick={saveEvent} disabled={saving}>
+                  {saving ? "Saving…" : "Save event"}
+                </Btn>
+              </>
+            }
+          >
+            <label className="block">
+              <span className="block text-xs font-semibold text-gray-400 mb-1">Title</span>
               <input
-                type="time"
-                value={createForm.time}
-                onChange={(e) =>
-                  setCreateForm((p) => ({ ...p, time: e.target.value }))
-                }
-                disabled={normKind(createForm.kind) === "reminder"}
-                className="w-full rounded-2xl bg-[#0B1118] border border-white/10 px-4 py-3 text-white text-[13px] outline-none focus:border-[#FFA500]/40 disabled:opacity-50"
+                className={inputCls}
+                value={editing.title}
+                onChange={(e) => setEditing((v) => ({ ...v, title: e.target.value }))}
+                placeholder="e.g. Call Hapag about January rates"
+                autoFocus
               />
+            </label>
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block">
+                <span className="block text-xs font-semibold text-gray-400 mb-1">Date</span>
+                <input
+                  type="date"
+                  className={inputCls}
+                  value={editing.date}
+                  onChange={(e) => setEditing((v) => ({ ...v, date: e.target.value }))}
+                />
+              </label>
+              <label className="block">
+                <span className="block text-xs font-semibold text-gray-400 mb-1">Time (optional)</span>
+                <input
+                  type="time"
+                  className={inputCls}
+                  value={editing.time}
+                  onChange={(e) => setEditing((v) => ({ ...v, time: e.target.value }))}
+                />
+              </label>
             </div>
-
-            <div>
-              <p className="text-gray-300 text-[12px] mb-1">Kind</p>
-              <select
-                value={createForm.kind}
-                onChange={(e) =>
-                  setCreateForm((p) => ({ ...p, kind: e.target.value }))
-                }
-                className="w-full rounded-2xl bg-[#0B1118] border border-white/10 px-4 py-3 text-white text-[13px] outline-none focus:border-[#FFA500]/40"
-              >
-                <option value="event">event</option>
-                <option value="milestone">milestone</option>
-                <option value="reminder">reminder (all-day)</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <p className="text-gray-300 text-[12px] mb-1">Tag</p>
-              <input
-                value={createForm.tag}
-                onChange={(e) =>
-                  setCreateForm((p) => ({ ...p, tag: e.target.value }))
-                }
-                className="w-full rounded-2xl bg-[#0B1118] border border-white/10 px-4 py-3 text-white text-[13px] outline-none focus:border-[#FFA500]/40"
-                placeholder="Operations"
+            <label className="block">
+              <span className="block text-xs font-semibold text-gray-400 mb-1">Notes (optional)</span>
+              <textarea
+                rows={3}
+                className={inputCls}
+                value={editing.meta}
+                onChange={(e) => setEditing((v) => ({ ...v, meta: e.target.value }))}
               />
-            </div>
-
-            <div>
-              <p className="text-gray-300 text-[12px] mb-1">Notes</p>
-              <input
-                value={createForm.meta}
-                onChange={(e) =>
-                  setCreateForm((p) => ({ ...p, meta: e.target.value }))
-                }
-                className="w-full rounded-2xl bg-[#0B1118] border border-white/10 px-4 py-3 text-white text-[13px] outline-none focus:border-[#FFA500]/40"
-                placeholder="Optional"
-              />
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-white/5 border border-white/10 p-4">
-            <p className="text-gray-100 text-[13px] font-semibold">
-              Corporate standard
-            </p>
-            <p className="text-gray-400 text-[12px] mt-1">
-              Reminders export as{" "}
-              <span className="text-[#FFA500]">all-day</span> in iCal for clean
-              operational visibility.
-            </p>
-          </div>
-        </div>
-      </Modal>
+            </label>
+          </Modal>
+        ) : null}
+      </PageShell>
     </div>
   );
 }

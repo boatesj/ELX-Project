@@ -8,6 +8,7 @@ const {
   syncFromShipments,
   exportIcal,
   listHolidays,
+  getFeed,
 } = require("../controllers/calendar");
 
 const router = express.Router();
@@ -15,6 +16,9 @@ const router = express.Router();
 /**
  * Backward compatible routes (your current ones)
  */
+// Live timeline: shipments, deadlines, manual events, optional holidays
+router.get("/feed", requireAuth, requireRole("admin"), getFeed);
+
 router.get("/events", requireAuth, requireRole("admin"), listEvents);
 router.post("/events", requireAuth, requireRole("admin"), createEvent);
 
