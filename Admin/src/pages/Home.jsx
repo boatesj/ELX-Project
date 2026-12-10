@@ -1,695 +1,388 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { useNavigate, useLocation } from "react-router-dom";
-import { HiArrowTrendingUp, HiArrowTrendingDown } from "react-icons/hi2";
-import { PieChart } from "@mui/x-charts/PieChart";
+import { useCallback, useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { authRequest } from "../requestMethods";
 
-// -------------------- helpers --------------------
-const safeArray = (maybeArr) => (Array.isArray(maybeArr) ? maybeArr : []);
+// ---------------- Formatting ----------------
 
-const pickUsersArray = (payload) => {
-  if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload?.users)) return payload.users;
-  if (Array.isArray(payload?.data)) return payload.data;
-  return [];
+const DAY = 24 * 60 * 60 * 1000;
+
+function relative(iso) {
+  if (!iso) return "";
+  const diff = new Date(iso).getTime() - Date.now();
+  const abs = Math.abs(diff);
+  const h = Math.round(abs / (60 * 60 * 1000));
+  const d = Math.round(abs / DAY);
+  const span = h < 1 ? "under 1h" : h < 48 ? `${h}h` : `${d}d`;
+  return diff < 0 ? `${span} ago` : `in ${span}`;
+}
+
+const fmtWhen = (iso) =>
+  new Date(iso).toLocaleString("en-GB", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+const gbp = (n) =>
+  Number.isFinite(n) ? `£${Math.round(n).toLocaleString("en-GB")}` : "—";
+
+const SEVERITY = {
+  critical: { bar: "bg-red-500", badge: "bg-red-500/20 text-red-200 border-red-400/40", label: "Critical" },
+  high: { bar: "bg-orange-400", badge: "bg-orange-500/15 text-orange-200 border-orange-400/40", label: "High" },
+  medium: { bar: "bg-amber-300/80", badge: "bg-amber-400/10 text-amber-100 border-amber-300/30", label: "Medium" },
+  low: { bar: "bg-slate-500", badge: "bg-white/5 text-slate-300 border-white/10", label: "Low" },
 };
 
-const pickShipmentsArray = (payload) => {
-  if (Array.isArray(payload)) return payload;
-  if (Array.isArray(payload?.shipments)) return payload.shipments;
-  if (Array.isArray(payload?.data)) return payload.data;
-  return [];
-};
+// ---------------- Building blocks ----------------
 
-const formatIsoDate = (iso) =>
-  iso ? new Date(iso).toISOString().slice(0, 10) : "—";
-
-const formatStatusLabel = (status) =>
-  (status || "pending").toString().trim().toLowerCase().replace(/_/g, " ");
-
-// Responsive element size hook
-const useElementSize = () => {
-  const ref = useRef(null);
-  const [size, setSize] = useState({ w: 360, h: 260 });
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-
-    const ro = new ResizeObserver((entries) => {
-      const cr = entries?.[0]?.contentRect;
-      if (!cr) return;
-      setSize({
-        w: Math.max(280, Math.floor(cr.width)),
-        h: Math.max(240, Math.floor(cr.height)),
-      });
-    });
-
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-
-  return [ref, size];
-};
-
-// -------------------- UI atoms (Ellcworth corporate mogul) --------------------
-const MetricCard = ({
-  title,
-  value,
-  trend = null,
-  subLabel = "",
-  onClick,
-  accent = "orange", // orange | teal | green
-}) => {
-  const accentRing =
-    accent === "teal"
-      ? "focus:ring-sky-400/30"
-      : accent === "green"
-        ? "focus:ring-emerald-400/30"
-        : "focus:ring-[#FFA500]/30";
-
-  const accentBar =
-    accent === "teal"
-      ? "from-sky-400/70 to-sky-400/0"
-      : accent === "green"
-        ? "from-emerald-400/70 to-emerald-400/0"
-        : "from-[#FFA500]/70 to-[#FFA500]/0";
-
-  const accentGlow =
-    accent === "teal"
-      ? "bg-sky-500/20"
-      : accent === "green"
-        ? "bg-emerald-500/20"
-        : "bg-[#FFA500]/20";
-
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={!onClick}
-      className={`
-        group relative overflow-hidden text-left
-        rounded-2xl border border-white/10
-        bg-gradient-to-b from-[#0E1B20] to-[#0A1418]
-        shadow-[0_18px_60px_-28px_rgba(0,0,0,0.8)]
-        w-full min-h-[150px] sm:min-h-[170px] md:min-h-[190px]
-        p-4 sm:p-5 md:p-6
-        ${
-          onClick
-            ? "cursor-pointer hover:border-white/20 transition"
-            : "cursor-default"
-        }
-        focus:outline-none focus:ring-2 ${accentRing}
-        disabled:opacity-80
-      `}
-    >
-      <div
-        className={`
-          pointer-events-none absolute -top-16 -right-16
-          h-44 w-44 rounded-full blur-3xl ${accentGlow}
-        `}
-      />
-      <div
-        className={`pointer-events-none absolute left-0 top-0 h-1 w-full bg-gradient-to-r ${accentBar}`}
-      />
-
-      <div>
-        <h2 className="text-[11px] sm:text-xs font-semibold tracking-[0.24em] uppercase text-white/60">
-          {title}
-        </h2>
-      </div>
-
-      <div className="mt-3 flex items-center gap-3">
-        {trend === "up" && (
-          <HiArrowTrendingUp className="text-2xl sm:text-3xl text-emerald-400" />
-        )}
-        {trend === "down" && (
-          <HiArrowTrendingDown className="text-2xl sm:text-3xl text-red-400" />
-        )}
-        {!trend && <div className="w-6" />}
-        <span className="text-2xl sm:text-3xl font-bold text-white">
-          {value !== null && value !== undefined ? value : "—"}
-        </span>
-      </div>
-
-      <p className="mt-3 text-[11px] sm:text-xs text-white/55">{subLabel}</p>
-
-      <div className="pointer-events-none absolute inset-0 opacity-0 group-hover:opacity-100 transition">
-        <div className="absolute inset-0 bg-gradient-to-r from-white/0 via-white/5 to-white/0" />
-      </div>
-    </button>
-  );
-};
-
-const SectionCard = ({ title, subtitle, rightSlot, children }) => (
+const Card = ({ title, subtitle, right, children, className = "" }) => (
   <section
-    className="
-      relative overflow-hidden
-      rounded-2xl border border-white/10
-      bg-gradient-to-b from-[#0E1B20] to-[#0A1418]
-      shadow-[0_18px_60px_-28px_rgba(0,0,0,0.8)]
-      p-4 sm:p-6
-    "
+    className={`relative rounded-2xl border border-white/10 bg-gradient-to-b from-[#0E1B20] to-[#0A1418] p-4 sm:p-5 shadow-[0_18px_60px_-28px_rgba(0,0,0,0.8)] ${className}`}
   >
-    <div className="flex items-start justify-between gap-3">
+    <div className="flex items-start justify-between gap-3 mb-3">
       <div>
-        <h3 className="text-base sm:text-lg font-semibold tracking-wide text-white">
-          {title}
-        </h3>
-        {subtitle ? (
-          <p className="mt-1 text-[11px] sm:text-xs text-white/55">
-            {subtitle}
-          </p>
-        ) : null}
+        <h3 className="text-[15px] font-semibold tracking-wide text-white">{title}</h3>
+        {subtitle ? <p className="mt-0.5 text-[11px] text-white/50">{subtitle}</p> : null}
       </div>
-      {rightSlot}
+      {right}
     </div>
-
-    <div className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-white/5" />
-
-    <div className="mt-4">{children}</div>
+    {children}
   </section>
 );
 
-const PillLink = ({ label, onClick, tone = "orange" }) => {
-  const toneCls =
-    tone === "teal"
-      ? "hover:text-sky-300"
-      : tone === "green"
-        ? "hover:text-emerald-300"
-        : "hover:text-[#FFA500]";
+function Delta({ now, prev, betterWhen = "up", suffix = "", format }) {
+  if (!Number.isFinite(now) || !Number.isFinite(prev)) {
+    return <span className="text-[11px] text-white/40">no data for the previous 30 days</span>;
+  }
+  if (now === prev) {
+    return <span className="text-[11px] text-white/40">same as previous 30 days</span>;
+  }
+  const up = now > prev;
+  const good = betterWhen === "up" ? up : !up;
+  const diff = Math.abs(Math.round((now - prev) * 10) / 10);
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={`text-[11px] sm:text-xs font-semibold text-white/70 ${toneCls} transition`}
-    >
-      {label}
-    </button>
+    <span className={`text-[11px] font-semibold ${good ? "text-emerald-300" : "text-red-300"}`}>
+      {up ? "▲" : "▼"} {format ? format(diff) : diff}
+      {suffix} vs previous 30 days
+    </span>
   );
-};
+}
 
-// -------------------- Page --------------------
-const Home = () => {
+function Kpi({ label, value, hint, children, tone = "default" }) {
+  const toneCls =
+    tone === "bad" ? "border-red-400/40" : tone === "good" ? "border-emerald-400/30" : "border-white/10";
+  return (
+    <div className={`rounded-xl border ${toneCls} bg-white/[0.03] p-3.5`}>
+      <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-white/50">{label}</p>
+      <p className="mt-1.5 text-2xl font-bold text-white">{value}</p>
+      <div className="mt-1 min-h-[16px]">{children}</div>
+      {hint ? <p className="mt-1 text-[10px] text-white/40">{hint}</p> : null}
+    </div>
+  );
+}
+
+// ---------------- Page ----------------
+
+export default function Home() {
   const navigate = useNavigate();
   const location = useLocation();
-
-  const [totalUsers, setTotalUsers] = useState(null);
-  const [recentUsers, setRecentUsers] = useState([]);
-  const [shipmentTotals, setShipmentTotals] = useState({
-    deliveredCount: null,
-    pendingCount: null,
-    active: null,
-    total: null,
-  });
-  const [pieData, setPieData] = useState([]);
-  const [topRoutes, setTopRoutes] = useState([]);
-  const [latestShipments, setLatestShipments] = useState([]);
-
+  const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const [error, setError] = useState("");
+  const [showAll, setShowAll] = useState(false);
 
-  const [chartWrapRef, chartSize] = useElementSize();
-
-  const chartDims = useMemo(() => {
-    const w = Math.min(560, chartSize.w);
-    const h = Math.min(360, Math.max(260, Math.floor(chartSize.h)));
-    const outerRadius = Math.min(150, Math.max(95, Math.floor(w * 0.28)));
-    const innerRadius = Math.max(44, Math.floor(outerRadius * 0.34));
-    return { w, h, outerRadius, innerRadius };
-  }, [chartSize]);
-
-  const redirectToLogin = (message) => {
-    setLoadError(message || "Please log in to view dashboard analytics.");
-    localStorage.removeItem("token");
-    localStorage.removeItem("ellcworth_token");
-    localStorage.removeItem("user");
-    navigate(`/login?redirect=${encodeURIComponent(location.pathname)}`);
-  };
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const res = await authRequest.get("/shipments/ops-dashboard");
+      setData(res.data);
+    } catch (err) {
+      if (err?.response?.status === 401) {
+        const redirect = encodeURIComponent(location.pathname + location.search);
+        navigate(`/login?redirect=${redirect}`, { replace: true });
+        return;
+      }
+      setError(err?.response?.data?.message || "Could not load the dashboard.");
+    } finally {
+      setLoading(false);
+    }
+  }, [location.pathname, location.search, navigate]);
 
   useEffect(() => {
-    const fetchDashboardData = async () => {
-      setLoading(true);
-      setLoadError("");
+    load();
+  }, [load]);
 
-      try {
-        const token = localStorage.getItem("token");
-        if (!token) {
-          redirectToLogin("Please log in to view dashboard analytics.");
-          setLoading(false);
-          return;
-        }
-
-        // ✅ Standardise Admin API calls to /api/v1
-        const [usersRes, dashboardRes, shipmentsRes] = await Promise.all([
-          authRequest.get("/users"),
-          authRequest.get("/shipments/dashboard"),
-          authRequest.get("/shipments"),
-        ]);
-
-        // ----- USERS -----
-        const usersArray = pickUsersArray(usersRes?.data);
-        setTotalUsers(usersArray.length);
-
-        const sortedUsers = [...usersArray].sort((a, b) => {
-          const da = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
-          const db = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
-          return db - da;
-        });
-        setRecentUsers(sortedUsers.slice(0, 5));
-
-        // ----- SHIPMENTS DASHBOARD -----
-        const dashboardPayload =
-          dashboardRes?.data?.data || dashboardRes?.data || {};
-        const totals = dashboardPayload.totals || {};
-        const byStatus = dashboardPayload.byStatus || {};
-        const routes = safeArray(dashboardPayload.topRoutes);
-
-        const pending =
-          totals.pending ?? totals.pendingShipments ?? byStatus.pending ?? 0;
-        const delivered =
-          totals.delivered ??
-          totals.deliveredShipments ??
-          byStatus.delivered ??
-          0;
-
-        const total =
-          totals.total ??
-          totals.totalShipments ??
-          pending + delivered + (totals.active ?? totals.activeShipments ?? 0);
-
-        const active =
-          totals.active ??
-          totals.activeShipments ??
-          Math.max(0, (total || 0) - delivered - pending);
-
-        setShipmentTotals({
-          deliveredCount: delivered,
-          pendingCount: pending,
-          active,
-          total: total ?? pending + delivered + active,
-        });
-
-        setPieData([
-          { id: 0, value: pending, label: "Pending", color: "#FFA500" },
-          { id: 1, value: delivered, label: "Delivered", color: "#22C55E" },
-          {
-            id: 2,
-            value: active,
-            label: "In Transit / Active",
-            color: "#38BDF8",
-          },
-        ]);
-
-        setTopRoutes(routes);
-
-        // ----- LATEST SHIPMENTS -----
-        const shipmentsArray = pickShipmentsArray(shipmentsRes?.data);
-        const sortedShipments = [...shipmentsArray].sort((a, b) => {
-          const da = a?.createdAt ? new Date(a.createdAt).getTime() : 0;
-          const db = b?.createdAt ? new Date(b.createdAt).getTime() : 0;
-          return db - da;
-        });
-        setLatestShipments(sortedShipments.slice(0, 5));
-      } catch (err) {
-        const status = err?.response?.status;
-        if (status === 401) {
-          redirectToLogin("Your session has expired. Please log in again.");
-          return;
-        }
-        console.error("Dashboard load error:", err?.response?.data || err);
-        setLoadError(
-          err?.response?.data?.message ||
-            err?.message ||
-            "Failed to load dashboard analytics.",
-        );
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchDashboardData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  const attention = data?.attention || [];
+  const shown = showAll ? attention : attention.slice(0, 8);
+  const cur = data?.kpis?.current || {};
+  const prev = data?.kpis?.previous || {};
+  const turnaround = cur.medianQuoteHours;
 
   return (
-    <div className="min-h-screen font-montserrat text-white">
-      <div
-        className="
-          min-h-screen
-          bg-[#071013]
-          bg-[radial-gradient(900px_450px_at_20%_0%,rgba(255,165,0,0.18),transparent_55%),radial-gradient(700px_420px_at_90%_10%,rgba(56,189,248,0.14),transparent_55%),radial-gradient(800px_520px_at_55%_100%,rgba(16,185,129,0.10),transparent_60%)]
-          px-4 py-6 sm:px-6 lg:px-8
-        "
-      >
-        <div className="mx-auto w-full max-w-7xl">
-          <div className="mb-6 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-            <div className="flex items-start gap-3">
-              <div
-                className="
-                  h-11 w-11 rounded-2xl
-                  bg-gradient-to-br from-[#FFA500] to-[#ffb732]
-                  shadow-[0_18px_40px_-24px_rgba(255,165,0,0.9)]
-                  grid place-items-center
-                "
-                aria-hidden="true"
-              >
-                <span className="text-[#1A2930] font-black tracking-[0.18em] text-sm">
-                  ELX
-                </span>
-              </div>
-
-              <div>
-                <h1 className="text-xl sm:text-2xl font-semibold tracking-wide">
-                  Admin Dashboard
-                </h1>
-                <p className="mt-1 text-xs sm:text-sm text-white/60">
-                  Snapshot of users and shipments across Ellcworth Express.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <PillLink
-                label="Users →"
-                onClick={() => navigate("/users")}
-                tone="orange"
-              />
-              <span className="text-white/20">·</span>
-              <PillLink
-                label="Shipments →"
-                onClick={() => navigate("/shipments")}
-                tone="teal"
-              />
-            </div>
+    <div className="min-h-[calc(100dvh-64px)] bg-[#0B1118] px-3 sm:px-6 py-5 sm:py-7">
+      <div className="max-w-[1400px] mx-auto space-y-4">
+        {/* Header */}
+        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.24em] text-[#FFA500]">Operations</p>
+            <h1 className="text-xl sm:text-2xl font-semibold text-white">
+              {new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}
+            </h1>
+            <p className="text-[12px] text-white/55 mt-0.5">
+              {loading && !data
+                ? "Loading…"
+                : data
+                  ? `${data.summary.open} open booking${data.summary.open === 1 ? "" : "s"} · ${
+                      data.summary.critical + data.summary.high
+                    } urgent item${data.summary.critical + data.summary.high === 1 ? "" : "s"}`
+                  : ""}
+            </p>
           </div>
-
-          {loadError && (
-            <div className="mb-4 rounded-xl border border-red-300/40 bg-red-500/10 px-4 py-3 text-xs sm:text-sm text-red-200">
-              {loadError}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <MetricCard
-              title="Total Users"
-              value={totalUsers}
-              trend={totalUsers !== null ? "up" : null}
-              subLabel="All CRM users in the system"
-              onClick={() => navigate("/users")}
-              accent="orange"
-            />
-            <MetricCard
-              title="Delivered Shipments"
-              value={shipmentTotals.deliveredCount}
-              trend={shipmentTotals.deliveredCount !== null ? "up" : null}
-              subLabel="Completed deliveries"
-              onClick={() => navigate("/shipments?status=delivered")}
-              accent="green"
-            />
-            <MetricCard
-              title="Pending Shipments"
-              value={shipmentTotals.pendingCount}
-              trend={
-                shipmentTotals.pendingCount !== null &&
-                shipmentTotals.pendingCount > 0
-                  ? "down"
-                  : null
-              }
-              subLabel="Awaiting dispatch or loading"
-              onClick={() => navigate("/shipments?status=pending")}
-              accent="orange"
-            />
-            <MetricCard
-              title="Active Shipments"
-              value={shipmentTotals.active}
-              trend={
-                shipmentTotals.active !== null && shipmentTotals.active > 0
-                  ? "up"
-                  : null
-              }
-              subLabel="Currently in progress"
-              onClick={() => navigate("/shipments")}
-              accent="teal"
-            />
-          </div>
-
-          <div className="mt-10 grid grid-cols-1 gap-6 lg:grid-cols-2 xl:grid-cols-3">
-            <div className="xl:col-span-2">
-              <SectionCard
-                title="Shipment Breakdown"
-                subtitle="Pending vs delivered vs active shipments."
-                rightSlot={
-                  <PillLink
-                    label="View shipments →"
-                    onClick={() => navigate("/shipments")}
-                    tone="orange"
-                  />
-                }
-              >
-                {loading ? (
-                  <div className="h-[280px] flex items-center justify-center text-sm text-white/60">
-                    Loading chart...
-                  </div>
-                ) : (
-                  <>
-                    <div
-                      ref={chartWrapRef}
-                      className="w-full h-[280px] sm:h-[300px] md:h-[320px] flex items-center justify-center"
-                    >
-                      <PieChart
-                        width={chartDims.w}
-                        height={chartDims.h}
-                        slotProps={{ legend: { hidden: true } }}
-                        series={[
-                          {
-                            data: pieData,
-                            innerRadius: chartDims.innerRadius,
-                            outerRadius: chartDims.outerRadius,
-                            paddingAngle: 3,
-                            cornerRadius: 4,
-                          },
-                        ]}
-                        sx={{
-                          "& .MuiPieArc-root": {
-                            transition: "all 0.25s ease",
-                            cursor: "default",
-                          },
-                        }}
-                      />
-                    </div>
-
-                    <div className="mt-2 flex flex-wrap gap-4 text-[11px] sm:text-xs text-white/70">
-                      <button
-                        type="button"
-                        className="flex items-center gap-2 hover:text-[#FFA500] transition"
-                        onClick={() => navigate("/shipments?status=pending")}
-                      >
-                        <span className="inline-block h-3 w-3 rounded-full bg-[#FFA500]" />
-                        <span>Pending</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="flex items-center gap-2 hover:text-emerald-300 transition"
-                        onClick={() => navigate("/shipments?status=delivered")}
-                      >
-                        <span className="inline-block h-3 w-3 rounded-full bg-[#22C55E]" />
-                        <span>Delivered</span>
-                      </button>
-                      <button
-                        type="button"
-                        className="flex items-center gap-2 hover:text-sky-300 transition"
-                        onClick={() => navigate("/shipments")}
-                      >
-                        <span className="inline-block h-3 w-3 rounded-full bg-[#38BDF8]" />
-                        <span>In Transit / Active</span>
-                      </button>
-                    </div>
-                  </>
-                )}
-              </SectionCard>
-            </div>
-
-            <SectionCard
-              title="Recent Users"
-              subtitle="Newest CRM accounts."
-              rightSlot={
-                <PillLink
-                  label="Open →"
-                  onClick={() => navigate("/users")}
-                  tone="orange"
-                />
-              }
+          <div className="flex flex-wrap gap-2">
+            <Link
+              to="/newshipment"
+              className="rounded-xl bg-[#FFA500] px-3.5 py-2 text-[13px] font-semibold text-[#0B1118] hover:brightness-110"
             >
-              {loading ? (
-                <div className="text-sm text-white/60">Loading users...</div>
-              ) : recentUsers.length === 0 ? (
-                <div className="text-sm text-white/60">No users found yet.</div>
-              ) : (
-                <ul className="space-y-3 text-sm text-white/80">
-                  {recentUsers.map((u, idx) => (
-                    <li
-                      key={u._id || idx}
-                      className="
-                        flex items-center justify-between gap-3
-                        rounded-xl border border-white/5 bg-white/5 px-3 py-2
-                        hover:border-white/15 hover:bg-white/8
-                        cursor-pointer transition
-                      "
-                      onClick={() => navigate(`/users/${u._id}`)}
-                    >
-                      <span className="truncate max-w-[70%] font-medium">
-                        {u.fullname || u.name || "—"}
-                      </span>
-                      <span className="text-xs text-white/55 truncate max-w-[30%] text-right">
-                        {u.country || "—"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </SectionCard>
-
-            <SectionCard
-              title="Top Routes"
-              subtitle="Most frequent lanes in the system."
-              rightSlot={
-                <PillLink
-                  label="Shipments →"
-                  onClick={() => navigate("/shipments")}
-                  tone="teal"
-                />
-              }
+              + New booking
+            </Link>
+            <Link
+              to="/newuser"
+              className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-white/10"
             >
-              {loading ? (
-                <div className="text-sm text-white/60">Loading routes...</div>
-              ) : topRoutes.length === 0 ? (
-                <div className="text-sm text-white/60">No route data yet.</div>
-              ) : (
-                <ul className="space-y-3 text-sm text-white/80">
-                  {topRoutes.map((route, idx) => (
-                    <li
-                      key={`${route.route || "route"}-${idx}`}
-                      className="
-                        flex items-center justify-between gap-3
-                        rounded-xl border border-white/5 bg-white/5 px-3 py-2
-                        hover:border-white/15 hover:bg-white/8
-                        cursor-pointer transition
-                      "
-                      onClick={() => {
-                        const raw = String(route.route || "");
-                        const [origin, destination] = raw.split(" → ");
-                        navigate(
-                          `/shipments?origin=${encodeURIComponent(
-                            origin || "",
-                          )}&destination=${encodeURIComponent(
-                            destination || "",
-                          )}`,
-                        );
-                      }}
-                    >
-                      <div className="flex flex-col min-w-0">
-                        <span className="font-medium truncate">
-                          {route.route || "—"}
-                        </span>
-                        <span className="text-[11px] text-white/50">Route</span>
-                      </div>
-                      <span
-                        className="
-                          inline-flex items-center justify-center
-                          min-w-[40px] h-7 px-2 rounded-full
-                          bg-[#FFA500]/15 border border-[#FFA500]/25
-                          text-[#FFA500] font-semibold
-                        "
-                      >
-                        {route.count ?? 0}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </SectionCard>
-          </div>
-
-          <div className="mt-10">
-            <SectionCard
-              title="Latest Shipments"
-              subtitle="Most recently created records."
-              rightSlot={
-                <PillLink
-                  label="View all →"
-                  onClick={() => navigate("/shipments")}
-                  tone="orange"
-                />
-              }
+              + New customer
+            </Link>
+            <Link
+              to="/calendar"
+              className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-white/10"
             >
-              {loading ? (
-                <div className="text-sm text-white/60">
-                  Loading shipments...
-                </div>
-              ) : latestShipments.length === 0 ? (
-                <div className="text-sm text-white/60">
-                  No shipments found yet.
-                </div>
-              ) : (
-                <div className="w-full overflow-x-auto rounded-2xl border border-white/10">
-                  <table className="min-w-[760px] w-full text-xs sm:text-sm text-left text-white/80">
-                    <thead className="bg-[#071013] border-b border-white/10 text-[11px] sm:text-xs uppercase tracking-[0.16em] text-white/55">
-                      <tr>
-                        <th className="py-3 px-4">Reference</th>
-                        <th className="py-3 px-4">Customer</th>
-                        <th className="py-3 px-4">Origin</th>
-                        <th className="py-3 px-4">Destination</th>
-                        <th className="py-3 px-4">Mode</th>
-                        <th className="py-3 px-4">Status</th>
-                        <th className="py-3 px-4">Created</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {latestShipments.map((s) => (
-                        <tr
-                          key={s._id}
-                          className="border-b border-white/5 hover:bg-white/5 cursor-pointer transition"
-                          onClick={() => navigate(`/shipments/${s._id}`)}
-                        >
-                          <td className="py-3 px-4 text-[#FFA500] font-semibold">
-                            {s.referenceNo || "—"}
-                          </td>
-                          <td className="py-3 px-4">
-                            {s.customer?.fullname ||
-                              s.customer?.name ||
-                              s.shipper?.name ||
-                              "—"}
-                          </td>
-                          <td className="py-3 px-4">
-                            {s.ports?.originPort || s.origin || "—"}
-                          </td>
-                          <td className="py-3 px-4">
-                            {s.ports?.destinationPort || s.destination || "—"}
-                          </td>
-                          <td className="py-3 px-4">
-                            {s.mode ? String(s.mode) : "—"}
-                          </td>
-                          <td className="py-3 px-4">
-                            <span className="inline-flex items-center rounded-full px-2.5 py-1 text-[11px] sm:text-xs bg-white/5 border border-white/10 capitalize">
-                              {formatStatusLabel(s.status)}
-                            </span>
-                          </td>
-                          <td className="py-3 px-4 text-white/60">
-                            {formatIsoDate(s.createdAt)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </SectionCard>
+              Calendar
+            </Link>
+            <button
+              type="button"
+              onClick={load}
+              disabled={loading}
+              className="rounded-xl border border-white/10 bg-white/5 px-3.5 py-2 text-[13px] font-semibold text-white hover:bg-white/10 disabled:opacity-50"
+            >
+              {loading ? "Refreshing…" : "Refresh"}
+            </button>
           </div>
         </div>
+
+        {error ? (
+          <div className="rounded-xl border border-red-300/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">{error}</div>
+        ) : null}
+
+        {data ? (
+          <>
+            {/* Pipeline */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 xl:grid-cols-7 gap-2">
+              {data.pipeline.map((p, i) => (
+                <Link
+                  key={p.key}
+                  to="/shipments"
+                  className={`relative rounded-xl border px-3 py-3 transition hover:border-[#FFA500]/60 ${
+                    p.key === "delivered"
+                      ? "border-emerald-400/25 bg-emerald-500/[0.06]"
+                      : i < 2
+                        ? "border-sky-400/25 bg-sky-500/[0.06]"
+                        : "border-white/10 bg-white/[0.03]"
+                  }`}
+                >
+                  <p className="text-2xl font-bold text-white">{p.count}</p>
+                  <p className="text-[11px] text-white/60 leading-tight">{p.label}</p>
+                  {i < data.pipeline.length - 1 ? (
+                    <span className="hidden xl:block absolute -right-[9px] top-1/2 -translate-y-1/2 text-white/25 text-xs z-10">
+                      ▶
+                    </span>
+                  ) : null}
+                </Link>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
+              {/* Needs attention */}
+              <Card
+                className="xl:col-span-2"
+                title="Needs attention"
+                subtitle="Missed or near cut-offs, customers to chase, quotes waiting, and bookings missing key details – most urgent first."
+                right={
+                  attention.length ? (
+                    <span className="rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-white/70">
+                      {attention.length}
+                    </span>
+                  ) : null
+                }
+              >
+                {attention.length ? (
+                  <ul className="space-y-2">
+                    {shown.map((a, idx) => {
+                      const sev = SEVERITY[a.severity] || SEVERITY.low;
+                      const href = a.shipmentId ? `/shipments/${a.shipmentId}` : a.customerId ? `/users/${a.customerId}` : null;
+                      const body = (
+                        <div className="relative flex gap-3 rounded-xl border border-white/10 bg-white/[0.03] p-3 pl-4 hover:bg-white/[0.06] transition">
+                          <span className={`absolute left-0 top-2 bottom-2 w-1 rounded-full ${sev.bar}`} />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold ${sev.badge}`}>
+                                {sev.label}
+                              </span>
+                              <span className="text-[13px] font-semibold text-white">{a.title}</span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-white/60 truncate">
+                              {[a.shipmentId ? a.referenceNo : null, a.customer, a.route].filter(Boolean).join(" · ")}
+                            </p>
+                            {a.detail ? <p className="mt-0.5 text-[11px] text-white/45">{a.detail}</p> : null}
+                          </div>
+                          {a.at ? (
+                            <span
+                              className={`shrink-0 self-start text-[11px] font-semibold ${
+                                new Date(a.at).getTime() < Date.now() ? "text-red-300" : "text-white/60"
+                              }`}
+                              title={fmtWhen(a.at)}
+                            >
+                              {relative(a.at)}
+                            </span>
+                          ) : null}
+                        </div>
+                      );
+                      return <li key={`${a.kind}-${a.shipmentId || a.customerId}-${idx}`}>{href ? <Link to={href}>{body}</Link> : body}</li>;
+                    })}
+                  </ul>
+                ) : (
+                  <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/[0.06] p-4 text-[13px] text-emerald-100">
+                    ✓ Nothing needs attention right now.
+                  </div>
+                )}
+                {attention.length > 8 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAll((v) => !v)}
+                    className="mt-3 text-[12px] font-semibold text-[#FFA500] hover:underline"
+                  >
+                    {showAll ? "Show fewer" : `Show all ${attention.length}`}
+                  </button>
+                ) : null}
+              </Card>
+
+              {/* Next 7 days */}
+              <Card
+                title="Next 7 days"
+                subtitle="Departures, arrivals and open agent cut-offs."
+                right={
+                  <Link to="/calendar" className="text-[12px] font-semibold text-[#FFA500] hover:underline">
+                    Calendar →
+                  </Link>
+                }
+              >
+                {data.week.length ? (
+                  <ul className="divide-y divide-white/5">
+                    {data.week.map((w, i) => (
+                      <li key={`${w.shipmentId}-${w.type}-${i}`}>
+                        <Link to={`/shipments/${w.shipmentId}`} className="flex items-start gap-3 py-2 hover:bg-white/[0.03] rounded-lg px-1">
+                          <span className="w-[76px] shrink-0 text-[11px] text-white/55 leading-tight">{fmtWhen(w.at)}</span>
+                          <span className="min-w-0">
+                            <span className="block text-[12px] font-semibold text-white truncate">
+                              {w.type} · {w.referenceNo}
+                            </span>
+                            <span className="block text-[11px] text-white/50 truncate">
+                              {[w.customer, w.route].filter(Boolean).join(" · ")}
+                            </span>
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[12px] text-white/50">Nothing scheduled in the next 7 days.</p>
+                )}
+              </Card>
+            </div>
+
+            {/* KPIs */}
+            <Card title="Last 30 days" subtitle="Compared with the 30 days before.">
+              <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+                <Kpi label="New bookings" value={cur.newBookings ?? "—"}>
+                  <Delta now={cur.newBookings} prev={prev.newBookings} />
+                </Kpi>
+                <Kpi
+                  label="Quote turnaround"
+                  value={turnaround === null || turnaround === undefined ? "—" : turnaround < 1 ? "<1h" : `${turnaround}h`}
+                  hint="Median time from request to quote sent. Aim for under a working day."
+                  tone={turnaround === null || turnaround === undefined ? "default" : turnaround > 24 ? "bad" : turnaround <= 8 ? "good" : "default"}
+                >
+                  <Delta now={cur.medianQuoteHours} prev={prev.medianQuoteHours} betterWhen="down" suffix="h" />
+                </Kpi>
+                <Kpi
+                  label="Quote → booking"
+                  value={cur.conversionPct === null || cur.conversionPct === undefined ? "—" : `${cur.conversionPct}%`}
+                  hint={`${cur.quotesSent ?? 0} quote${cur.quotesSent === 1 ? "" : "s"} sent`}
+                >
+                  <Delta now={cur.conversionPct} prev={prev.conversionPct} suffix=" pts" />
+                </Kpi>
+                <Kpi label="Booked value" value={gbp(cur.bookedValueGBP)} hint="Quoted totals of new bookings (GBP).">
+                  <Delta now={cur.bookedValueGBP} prev={prev.bookedValueGBP} format={gbp} />
+                </Kpi>
+                <Kpi label="Delivered" value={cur.delivered ?? "—"}>
+                  <Delta now={cur.delivered} prev={prev.delivered} />
+                </Kpi>
+              </div>
+            </Card>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
+              {/* Top customers */}
+              <Card className="lg:col-span-2" title="Busiest customers" subtitle="Open bookings, and bookings in the last 90 days.">
+                {data.topCustomers.length ? (
+                  <ul className="divide-y divide-white/5">
+                    {data.topCustomers.map((c) => (
+                      <li key={c.customerId}>
+                        <Link to={`/users/${c.customerId}`} className="flex items-center justify-between gap-3 py-2 px-1 rounded-lg hover:bg-white/[0.03]">
+                          <span className="text-[13px] font-semibold text-white truncate">{c.name}</span>
+                          <span className="text-[11px] text-white/60 whitespace-nowrap">
+                            <span className="text-emerald-300 font-semibold">{c.open} open</span> · {c.last90} in 90 days
+                          </span>
+                        </Link>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[12px] text-white/50">No bookings yet.</p>
+                )}
+              </Card>
+
+              {/* Sea vs air */}
+              <Card title="Open bookings by mode">
+                {(() => {
+                  const total = (data.modes.sea || 0) + (data.modes.air || 0);
+                  const pct = (n) => (total ? Math.round((n / total) * 100) : 0);
+                  return (
+                    <div className="space-y-3">
+                      {[
+                        ["Sea", data.modes.sea, "bg-sky-400"],
+                        ["Air", data.modes.air, "bg-[#FFA500]"],
+                      ].map(([label, n, bar]) => (
+                        <div key={label}>
+                          <div className="flex justify-between text-[12px] text-white/80 mb-1">
+                            <span>{label}</span>
+                            <span className="font-semibold">{n}</span>
+                          </div>
+                          <div className="h-2 rounded-full bg-white/10 overflow-hidden">
+                            <div className={`h-full ${bar}`} style={{ width: `${pct(n)}%` }} />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </Card>
+            </div>
+
+            <p className="text-[10px] text-white/35">Updated {fmtWhen(data.generatedAt)}.</p>
+          </>
+        ) : null}
       </div>
     </div>
   );
-};
-
-export default Home;
+}
