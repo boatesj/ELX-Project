@@ -20,6 +20,7 @@ const {
   getFinance,
   updateFinance,
   updateCustomsDocs,
+  listShippers,
   getShipmentReport,
   getShipmentReportPdf,
   respondToQuote,
@@ -133,6 +134,12 @@ router.get("/exec-snapshot", requireAuth, requireRole("admin"), getExecSnapshot)
  * @desc    Shipping report: jobs, booked value, costs, margin, payments (admin, internal)
  */
 router.get("/report", requireAuth, requireRole("admin"), getShipmentReport);
+
+/**
+ * @route   GET /shipments/shippers?q=
+ * @desc    Shippers used on past jobs, for the booking form (admin)
+ */
+router.get("/shippers", requireAuth, requireRole("admin"), listShippers);
 router.get("/report/pdf", requireAuth, requireRole("admin"), getShipmentReportPdf);
 
 /**

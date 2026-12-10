@@ -357,12 +357,16 @@ const Shipment = () => {
     shipperAddress: "",
     shipperEmail: "",
     shipperPhone: "",
+    shipperEori: "",
 
     // Consignee
     consigneeName: "",
     consigneeAddress: "",
     consigneeEmail: "",
     consigneePhone: "",
+    consigneeTin: "",
+    pickupDate: "",
+    pickupAddress: "",
 
     // Notify party
     notifyName: "",
@@ -505,11 +509,15 @@ const Shipment = () => {
           shipperAddress: s.shipper?.address || "",
           shipperEmail: s.shipper?.email || "",
           shipperPhone: s.shipper?.phone || "",
+          shipperEori: s.shipper?.eori || "",
 
           consigneeName: s.consignee?.name || "",
           consigneeAddress: s.consignee?.address || "",
           consigneeEmail: s.consignee?.email || "",
           consigneePhone: s.consignee?.phone || "",
+          consigneeTin: s.consignee?.tin || "",
+          pickupDate: s.pickup?.date ? new Date(s.pickup.date).toISOString().slice(0, 10) : "",
+          pickupAddress: s.pickup?.address || "",
 
           notifyName: s.notify?.name || "",
           notifyAddress: s.notify?.address || "",
@@ -609,13 +617,24 @@ const Shipment = () => {
         address: form.shipperAddress,
         email: form.shipperEmail,
         phone: form.shipperPhone,
+        eori: form.shipperEori || undefined,
       },
       consignee: {
         name: form.consigneeName,
         address: form.consigneeAddress,
         email: form.consigneeEmail,
         phone: form.consigneePhone,
+        tin: form.consigneeTin || undefined,
       },
+      ...(form.pickupDate || form.pickupAddress || shipment?.pickup
+        ? {
+            pickup: {
+              ...(shipment?.pickup || {}),
+              date: form.pickupDate || undefined,
+              address: form.pickupAddress || "",
+            },
+          }
+        : {}),
       notify: {
         name: form.notifyName,
         address: form.notifyAddress,
@@ -1072,6 +1091,7 @@ const Shipment = () => {
   };
 
   const isSea = form.serviceType === "sea_freight";
+  const isAir = form.serviceType === "air_freight" || /air|documents/i.test(String(form.mode || ""));
 
   // Quotes, confirmations and status emails go to the paying customer
   // (e.g. the university's procurement contact), never the UK shipper.
@@ -2354,6 +2374,17 @@ const Shipment = () => {
                     onChange={handleChange("shipperPhone")}
                     placeholder="Phone"
                   />
+                  <Input
+                    value={form.shipperEori}
+                    onChange={handleChange("shipperEori")}
+                    placeholder="EORI (e.g. GB123456789000)"
+                  />
+                  {isAir ? (
+                    <>
+                      <Input type="date" value={form.pickupDate} onChange={handleChange("pickupDate")} title="Pickup date" />
+                      <Input value={form.pickupAddress} onChange={handleChange("pickupAddress")} placeholder="Pickup address" />
+                    </>
+                  ) : null}
                 </div>
 
                 <div className="space-y-2">
@@ -2380,6 +2411,11 @@ const Shipment = () => {
                     value={form.consigneePhone}
                     onChange={handleChange("consigneePhone")}
                     placeholder="Phone"
+                  />
+                  <Input
+                    value={form.consigneeTin}
+                    onChange={handleChange("consigneeTin")}
+                    placeholder="TIN (Ghana, e.g. V0005916100)"
                   />
                 </div>
               </div>
@@ -2446,6 +2482,17 @@ const Shipment = () => {
                     onChange={handleChange("shipperPhone")}
                     placeholder="Phone"
                   />
+                  <Input
+                    value={form.shipperEori}
+                    onChange={handleChange("shipperEori")}
+                    placeholder="EORI (e.g. GB123456789000)"
+                  />
+                  {isAir ? (
+                    <>
+                      <Input type="date" value={form.pickupDate} onChange={handleChange("pickupDate")} title="Pickup date" />
+                      <Input value={form.pickupAddress} onChange={handleChange("pickupAddress")} placeholder="Pickup address" />
+                    </>
+                  ) : null}
                 </div>
 
                 <div className="space-y-2">
@@ -2472,6 +2519,11 @@ const Shipment = () => {
                     value={form.consigneePhone}
                     onChange={handleChange("consigneePhone")}
                     placeholder="Phone"
+                  />
+                  <Input
+                    value={form.consigneeTin}
+                    onChange={handleChange("consigneeTin")}
+                    placeholder="TIN (Ghana, e.g. V0005916100)"
                   />
                 </div>
               </div>

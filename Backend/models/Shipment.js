@@ -281,7 +281,8 @@ const ShipmentSchema = new mongoose.Schema(
     },
     cargoType: {
       type: String,
-      enum: ["vehicle", "container", "lcl"],
+      // sea: vehicle / container / lcl; air: secure_documents / boxes / pallets / general
+      enum: ["vehicle", "container", "lcl", "secure_documents", "boxes", "pallets", "general"],
       trim: true,
     },
 
@@ -324,6 +325,7 @@ const ShipmentSchema = new mongoose.Schema(
       address: { type: String, required: true, trim: true },
       phone: { type: String, trim: true },
       email: { type: String, required: true, trim: true },
+      eori: { type: String, trim: true, uppercase: true }, // UK exporter EORI (optional)
     },
 
     // Consignee / Receiver
@@ -332,6 +334,7 @@ const ShipmentSchema = new mongoose.Schema(
       address: { type: String, required: true, trim: true },
       phone: { type: String, trim: true },
       email: { type: String, trim: true }, // optional at request stage
+      tin: { type: String, trim: true, uppercase: true }, // e.g. Ghana TIN (copied from the customer when they are the consignee)
     },
 
     // Notify party (optional)
@@ -340,6 +343,14 @@ const ShipmentSchema = new mongoose.Schema(
       address: { type: String, trim: true },
       phone: { type: String, trim: true },
       email: { type: String, trim: true },
+    },
+
+    // Collection from the shipper (air jobs: producer's premises)
+    pickup: {
+      date: { type: Date },
+      address: { type: String, trim: true },
+      contactName: { type: String, trim: true },
+      contactPhone: { type: String, trim: true },
     },
 
     // Extra origin/destination detail for door moves
