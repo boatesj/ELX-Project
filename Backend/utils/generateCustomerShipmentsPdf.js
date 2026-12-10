@@ -66,7 +66,7 @@ function generateCustomerShipmentsPdf(customer, shipments, settings) {
     const right = pageW - 40;
 
     const byNewest = (a, b) =>
-      new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+      new Date(b.bookedAt || b.createdAt || 0) - new Date(a.bookedAt || a.createdAt || 0);
     const active = shipments
       .filter((s) => !PAST_STATUSES.includes(s.status))
       .sort(byNewest);
@@ -200,7 +200,7 @@ function generateCustomerShipmentsPdf(customer, shipments, settings) {
           { width: cols[2].w - 6, lineBreak: false, ellipsis: true },
         );
         doc.text(formatDate(s.shippingDate), cols[3].x + 4, textY, { width: cols[3].w - 6 });
-        doc.text(formatDate(s.createdAt), cols[4].x + 4, textY, { width: cols[4].w - 6 });
+        doc.text(formatDate(s.bookedAt || s.createdAt), cols[4].x + 4, textY, { width: cols[4].w - 6 });
         doc
           .font("Helvetica-Bold")
           .fillColor(isActive ? BRAND.green : BRAND.dark)

@@ -3,7 +3,7 @@
 // Pure function (no DB access) so it can be tested on its own.
 
 const { buildOpsDashboard } = require("./opsDashboard");
-const { priceGBP, jobMoney } = require("./jobMoney");
+const { priceGBP, jobMoney, bookedDate } = require("./jobMoney");
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -75,8 +75,8 @@ function buildExecSnapshot(shipments, now = new Date(), targets = {}) {
   const lastSamePoint = lastStart + Math.min(dayOfMonth, lastMonthDays) * DAY;
 
   const sumBetween = (from, to) =>
-    won.filter((s) => ts(s.createdAt) >= from && ts(s.createdAt) < to).reduce((sum, s) => sum + valueGBP(s), 0);
-  const countBetween = (from, to) => won.filter((s) => ts(s.createdAt) >= from && ts(s.createdAt) < to).length;
+    won.filter((s) => ts(bookedDate(s)) >= from && ts(bookedDate(s)) < to).reduce((sum, s) => sum + valueGBP(s), 0);
+  const countBetween = (from, to) => won.filter((s) => ts(bookedDate(s)) >= from && ts(bookedDate(s)) < to).length;
 
   const mtd = sumBetween(thisStart, t + 1);
   const lastMonthToDate = sumBetween(lastStart, lastSamePoint);
@@ -98,7 +98,7 @@ function buildExecSnapshot(shipments, now = new Date(), targets = {}) {
   // ---- Money owed: cargo has moved but we haven't been paid in full ----
   const owedJobs = live
     .filter((s) => MOVED.includes(s.status) && s.paymentStatus !== "paid")
-    .map((s) => ({ s, value: jobMoney(s).outstandingGBP, since: ts(s.shippingDate) || ts(s.createdAt) }))
+    .map((s) => ({ s, value: jobMoney(s).outstandingGBP, since: ts(s.shippingDate) || ts(bookedDate(s)) }))
     .filter((r) => r.value > 0 && t - r.since <= 365 * DAY);
   owedJobs.sort((a, b) => a.since - b.since);
   const oldest = owedJobs[0];
@@ -123,7 +123,7 @@ function buildExecSnapshot(shipments, now = new Date(), targets = {}) {
 
   // ---- Margin: jobs booked this month and last month that have costs recorded ----
   const marginFor = (from, to) => {
-    const jobs = won.filter((s) => ts(s.createdAt) >= from && ts(s.createdAt) < to);
+    const jobs = won.filter((s) => ts(bookedDate(s)) >= from && ts(bookedDate(s)) < to);
     const costed = jobs.map(jobMoney).filter((m) => m.hasCosts);
     const price = costed.reduce((n, m) => n + m.priceGBP, 0);
     const margin = costed.reduce((n, m) => n + m.marginGBP, 0);
@@ -185,7 +185,7 @@ function buildExecSnapshot(shipments, now = new Date(), targets = {}) {
   const tally = new Map();
   let total90 = 0;
   for (const s of won) {
-    if (ts(s.createdAt) < t - 90 * DAY) continue;
+    if (ts(bookedDate(s)) < t - 90 * DAY) continue;
     const v = valueGBP(s);
     total90 += v;
     const id = s.customer?._id ? String(s.customer._id) : `shipper:${s.shipper?.name || "—"}`;

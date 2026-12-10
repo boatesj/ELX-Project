@@ -3,7 +3,7 @@
 // costs, margin and payments, grouped by customer and by route.
 // Pure function - the controller does the DB query.
 
-const { jobMoney } = require("./jobMoney");
+const { jobMoney, bookedDate } = require("./jobMoney");
 
 const BOOKED_OR_LATER = ["pending", "booked", "at_origin_yard", "loaded", "sailed", "arrived", "cleared", "delivered"];
 
@@ -58,12 +58,12 @@ function buildShipmentReport(shipments, { from, to }) {
 
   const jobs = shipments
     .filter((s) => !s.isDeleted && BOOKED_OR_LATER.includes(s.status))
-    .filter((s) => ts(s.createdAt) >= f && ts(s.createdAt) < t)
-    .sort((a, b) => ts(a.createdAt) - ts(b.createdAt))
+    .filter((s) => ts(bookedDate(s)) >= f && ts(bookedDate(s)) < t)
+    .sort((a, b) => ts(bookedDate(a)) - ts(bookedDate(b)))
     .map((s) => ({
       id: String(s._id),
       referenceNo: s.referenceNo || "—",
-      bookedAt: s.createdAt,
+      bookedAt: bookedDate(s),
       status: s.status,
       customerId: s.customer?._id ? String(s.customer._id) : null,
       customer: s.customer?.fullname || s.shipper?.name || "—",

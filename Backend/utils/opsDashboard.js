@@ -2,6 +2,8 @@
 // Builds the admin operations dashboard from shipment records.
 // Pure function (no DB access) so it can be tested on its own.
 
+const { priceGBP, bookedDate } = require("./jobMoney");
+
 const DAY = 24 * 60 * 60 * 1000;
 
 const QUOTE_REQUEST = ["request_received", "under_review"];
@@ -170,11 +172,11 @@ function buildOpsDashboard(shipments, now = new Date()) {
   const period = (fromDays, toDays) => (d) => ts(d) >= t - fromDays * DAY && ts(d) < t - toDays * DAY;
   const kpis = [["current", period(30, 0)], ["previous", period(60, 30)]].reduce((acc, [name, inP]) => {
     const created = live.filter((s) => inP(s.createdAt));
-    const bookings = created.filter((s) => BOOKED_OR_LATER.includes(s.status));
+    const bookings = live.filter((s) => inP(bookedDate(s)) && BOOKED_OR_LATER.includes(s.status));
     const quoted = live.filter((s) => s.quote?.sentAt && inP(s.quote.sentAt));
     const quotedWon = quoted.filter((s) => BOOKED_OR_LATER.includes(s.status));
     const turnaround = median(quoted.map((s) => hoursBetween(s.createdAt, s.quote.sentAt)).filter((h) => h >= 0));
-    const value = bookings.reduce((sum, s) => sum + (String(s.quote?.currency || "GBP") === "GBP" ? Number(s.quote?.total) || 0 : 0), 0);
+    const value = bookings.reduce((sum, s) => sum + priceGBP(s), 0);
     acc[name] = {
       newBookings: bookings.length,
       quoteRequests: created.filter((s) => QUOTE_ALL.includes(s.status) || s.quote?.sentAt).length,
@@ -198,7 +200,7 @@ function buildOpsDashboard(shipments, now = new Date()) {
   const tally = new Map();
   for (const s of live) {
     if (!s.customer?._id) continue;
-    const recent = ts(s.createdAt) >= t - 90 * DAY && BOOKED_OR_LATER.includes(s.status);
+    const recent = ts(bookedDate(s)) >= t - 90 * DAY && BOOKED_OR_LATER.includes(s.status);
     const isOpen = !CLOSED.includes(s.status) && BOOKED_OR_LATER.includes(s.status);
     if (!recent && !isOpen) continue;
     const id = String(s.customer._id);

@@ -439,6 +439,10 @@ const ShipmentSchema = new mongoose.Schema(
       default: "admin_panel",
     },
 
+    // When the customer actually booked (admin can back-date old orders).
+    // Reports and the dashboard use this, falling back to createdAt.
+    bookedAt: { type: Date, index: true },
+
     // Repeat bookings: the shipment this one was cloned from
     clonedFrom: {
       type: mongoose.Schema.Types.ObjectId,
@@ -537,6 +541,12 @@ ShipmentSchema.pre("validate", async function (next) {
     console.error("Error generating referenceNo (pre-validate):", err);
     next(err);
   }
+});
+
+// New shipments are booked "now" unless an admin gave another date
+ShipmentSchema.pre("validate", function setBookedAt(next) {
+  if (this.isNew && !this.bookedAt) this.bookedAt = new Date();
+  next();
 });
 
 module.exports = mongoose.model("Shipment", ShipmentSchema);
