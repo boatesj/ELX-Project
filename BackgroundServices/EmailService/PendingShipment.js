@@ -31,6 +31,8 @@ const PendingShipmentEmail = async () => {
       const html = await ejs.renderFile(
         path.join(__dirname, "../templates/pendingshipment.ejs"),
         {
+          // Greet the paying customer (e.g. the university), not the UK shipper
+          customerName: shipment.customer?.fullname || "",
           shipper,
           consignee,
           notify,

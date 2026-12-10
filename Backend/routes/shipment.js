@@ -448,7 +448,9 @@ router.patch(
 
 async function downloadQuotePdf(req, res) {
   try {
-    const shipment = await Shipment.findById(req.params.id).lean();
+    const shipment = await Shipment.findById(req.params.id)
+      .populate("customer", "fullname email contactPerson")
+      .lean();
     if (!shipment)
       return res.status(404).json({ ok: false, message: "Shipment not found" });
     let settings = await Setting.findOne().lean();

@@ -1071,6 +1071,23 @@ const Shipment = () => {
   };
 
   const isSea = form.serviceType === "sea_freight";
+
+  // Quotes, confirmations and status emails go to the paying customer
+  // (e.g. the university's procurement contact), never the UK shipper.
+  const payerAccount = shipment?.customer && typeof shipment.customer === "object" ? shipment.customer : null;
+  const payerContactEmail = payerAccount?.contactPerson?.email || "";
+  const payerRecipient = payerAccount
+    ? [
+        payerContactEmail
+          ? `${payerAccount.contactPerson?.name || payerAccount.fullname} <${payerContactEmail}>`
+          : `${payerAccount.fullname || "Customer"} <${payerAccount.email || "no email"}>`,
+        payerContactEmail && payerAccount.email && payerContactEmail.toLowerCase() !== payerAccount.email.toLowerCase()
+          ? `cc ${payerAccount.email}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "— (no customer account)";
   const isDocs = form.mode === "air_docs";
   const isRoRo = form.mode === "roro" || form.cargoType === "vehicle";
   const isContainerMode =
@@ -1973,8 +1990,8 @@ const Shipment = () => {
                 </div>
 
                 <p className="text-[10px] text-slate-500 mt-2">
-                  Recipient:{" "}
-                  <span className="font-mono">{form.shipperEmail || "—"}</span>
+                  Recipient (payer):{" "}
+                  <span className="font-mono">{payerRecipient}</span>
                 </p>
 
                 {isBookedStage ? (
@@ -2199,10 +2216,8 @@ const Shipment = () => {
 
                 <div className="mt-3 flex items-center justify-between">
                   <div className="text-[11px] text-slate-600">
-                    Recipient:{" "}
-                    <span className="font-mono">
-                      {form.shipperEmail || "—"}
-                    </span>
+                    Recipient (payer):{" "}
+                    <span className="font-mono">{payerRecipient}</span>
                   </div>
 
                   <div className="flex items-center gap-2">
