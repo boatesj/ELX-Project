@@ -11,6 +11,7 @@ import {
   FaClipboard,
   FaCalendarAlt,
   FaTasks,
+  FaFileInvoiceDollar,
   FaEnvelope,
   FaStar,
   FaAddressBook,
@@ -163,6 +164,17 @@ function Menu({ onNavigate }) {
           {/* SECTION: INSIGHTS */}
           <li className="px-4 mt-4 mb-1 text-[11px] uppercase tracking-[0.18em] text-gray-400">
             Insights
+          </li>
+
+          <li>
+            <NavLink
+              to="/reports"
+              className={linkClass}
+              onClick={handleNavClick}
+            >
+              <FaFileInvoiceDollar className="text-[18px]" />
+              <span>Reports</span>
+            </NavLink>
           </li>
 
           <li>

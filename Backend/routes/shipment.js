@@ -17,6 +17,10 @@ const {
   getDashboardStats,
   getOpsDashboard,
   getExecSnapshot,
+  getFinance,
+  updateFinance,
+  getShipmentReport,
+  getShipmentReportPdf,
   respondToQuote,
 
   // ✅ NEW quote handlers
@@ -121,6 +125,14 @@ router.get("/ops-dashboard", requireAuth, requireRole("admin"), getOpsDashboard)
  * @access  Admin
  */
 router.get("/exec-snapshot", requireAuth, requireRole("admin"), getExecSnapshot);
+
+/**
+ * @route   GET /shipments/report        (?month=YYYY-MM or ?from=&to=, optional &customer=)
+ * @route   GET /shipments/report/pdf
+ * @desc    Shipping report: jobs, booked value, costs, margin, payments (admin, internal)
+ */
+router.get("/report", requireAuth, requireRole("admin"), getShipmentReport);
+router.get("/report/pdf", requireAuth, requireRole("admin"), getShipmentReportPdf);
 
 /**
  * @route   GET /shipments/track/:ref
@@ -304,6 +316,27 @@ router.post(
  * @desc    Update container ops: agent ref, carrier, box/haulage, BL, deadlines (admin only)
  * @access  Admin
  */
+/**
+ * @route   GET|PUT /shipments/:id/finance
+ * @desc    Job money: price, supplier costs, customer payments (admin only)
+ */
+router.get(
+  "/:id/finance",
+  requireAuth,
+  requireRole("admin"),
+  validateObjectIdParam("id"),
+  handleValidation,
+  getFinance,
+);
+router.put(
+  "/:id/finance",
+  requireAuth,
+  requireRole("admin"),
+  validateObjectIdParam("id"),
+  handleValidation,
+  updateFinance,
+);
+
 router.patch(
   "/:id/ops",
   requireAuth,

@@ -226,6 +226,7 @@ function stripInternalForCustomer(shipment) {
     clean.ops = { ...clean.ops };
     delete clean.ops.agentInvoice; // our costs, never the customer's business
   }
+  delete clean.finance; // our costs and margin, never the customer's business
   return clean;
 }
 
@@ -264,6 +265,9 @@ function sanitizeUpdatesForRole(req, updates) {
     // ✅ Container ops (agent ref, deadlines) are admin-only
     delete clean.ops;
   }
+
+  // Job money has its own admin route (PUT /shipments/:id/finance)
+  delete clean.finance;
 
   return clean;
 }
@@ -2546,7 +2550,7 @@ async function getExecSnapshot(req, res) {
         ],
       })
         .select(
-          "referenceNo status mode serviceType createdAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges paymentStatus ops.deadlines trackingEvents.date customer",
+          "+finance referenceNo status mode serviceType createdAt updatedAt shippingDate eta ports consignee.address shipper.name quote.sentAt quote.total quote.currency charges paymentStatus ops.deadlines trackingEvents.date customer",
         )
         .populate("customer", "fullname taxIds.tin")
         .lean(),
@@ -2557,6 +2561,205 @@ async function getExecSnapshot(req, res) {
   } catch (err) {
     console.error("Exec snapshot error:", err);
     return res.status(500).json({ message: "Failed to build snapshot", error: err.message });
+  }
+}
+
+// ---------------- JOB MONEY + REPORTS (admin) ----------------
+
+function optionalMoney(v) {
+  if (v === undefined || v === null || v === "") return undefined;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : "invalid";
+}
+
+/**
+ * GET /shipments/:id/finance  (admin)
+ * Price, supplier costs, customer payments and the worked-out totals.
+ */
+async function getFinance(req, res) {
+  try {
+    const { jobMoney, COST_CATEGORIES, PAYMENT_METHODS } = require("../utils/jobMoney");
+    const shipment = await Shipment.findOne({ _id: req.params.id, isDeleted: { $ne: true } })
+      .select("+finance quote.total quote.currency charges paymentStatus referenceNo")
+      .lean();
+    if (!shipment) return res.status(404).json({ message: "Shipment not found" });
+    return res.status(200).json({
+      finance: shipment.finance || { costs: [], payments: [], notes: "" },
+      money: jobMoney(shipment),
+      paymentStatus: shipment.paymentStatus,
+      quoteTotalGBP:
+        String(shipment.quote?.currency || "GBP").toUpperCase() === "GBP" ? Number(shipment.quote?.total) || 0 : 0,
+      costCategories: COST_CATEGORIES,
+      paymentMethods: PAYMENT_METHODS,
+    });
+  } catch (err) {
+    console.error("Get finance error:", err);
+    return res.status(500).json({ message: "Failed to load job money" });
+  }
+}
+
+/**
+ * PUT /shipments/:id/finance  (admin)
+ * Body: { priceGBP?, notes?, costs?: [...], payments?: [...] }
+ * Lists you send replace the stored list. Payment status follows the payments.
+ */
+async function updateFinance(req, res) {
+  try {
+    const { jobMoney, derivedPaymentStatus, COST_CATEGORY_VALUES, PAYMENT_METHODS } = require("../utils/jobMoney");
+    const body = req.body || {};
+    const shipment = await Shipment.findOne({ _id: req.params.id, isDeleted: { $ne: true } }).select("+finance");
+    if (!shipment) return res.status(404).json({ message: "Shipment not found" });
+
+    const current = shipment.finance && typeof shipment.finance.toObject === "function" ? shipment.finance.toObject() : shipment.finance || {};
+    const next = { costs: current.costs || [], payments: current.payments || [], notes: current.notes || "", priceGBP: current.priceGBP };
+
+    if (body.priceGBP !== undefined) {
+      const p = optionalMoney(body.priceGBP);
+      if (p === "invalid") return res.status(400).json({ message: "Price must be a positive number" });
+      next.priceGBP = p;
+    }
+    if (body.notes !== undefined) next.notes = String(body.notes || "").trim().slice(0, 2000);
+
+    if (body.costs !== undefined) {
+      if (!Array.isArray(body.costs)) return res.status(400).json({ message: "costs must be a list" });
+      const costs = [];
+      for (const [i, c] of body.costs.entries()) {
+        const n = i + 1;
+        const quotedGBP = optionalMoney(c?.quotedGBP);
+        const amountGBP = optionalMoney(c?.amountGBP);
+        const foreignAmount = optionalMoney(c?.foreignAmount);
+        const fxRate = optionalMoney(c?.fxRate);
+        if ([quotedGBP, amountGBP, foreignAmount, fxRate].includes("invalid")) {
+          return res.status(400).json({ message: `Cost ${n}: amounts must be positive numbers` });
+        }
+        if (!(quotedGBP > 0) && !(amountGBP > 0)) {
+          return res.status(400).json({ message: `Cost ${n}: enter the quoted or actual amount in £` });
+        }
+        const paidAt = parseOptionalDate(c?.paidAt);
+        if (paidAt === "invalid") return res.status(400).json({ message: `Cost ${n}: invalid paid date` });
+        const category = COST_CATEGORY_VALUES.includes(c?.category) ? c.category : "other";
+        const item = {
+          category,
+          supplier: String(c?.supplier || "").trim().slice(0, 200),
+          description: String(c?.description || "").trim().slice(0, 300),
+          quotedGBP,
+          amountGBP,
+          foreignCurrency: String(c?.foreignCurrency || "").trim().toUpperCase().slice(0, 3),
+          foreignAmount,
+          fxRate,
+          invoiceRef: String(c?.invoiceRef || "").trim().slice(0, 100),
+          paidAt: paidAt || undefined,
+        };
+        if (c?._id && mongoose.isValidObjectId(c._id)) item._id = c._id;
+        costs.push(item);
+      }
+      next.costs = costs;
+    }
+
+    if (body.payments !== undefined) {
+      if (!Array.isArray(body.payments)) return res.status(400).json({ message: "payments must be a list" });
+      const payments = [];
+      for (const [i, p] of body.payments.entries()) {
+        const n = i + 1;
+        const amountGBP = optionalMoney(p?.amountGBP);
+        if (amountGBP === "invalid" || !(amountGBP > 0)) {
+          return res.status(400).json({ message: `Payment ${n}: enter an amount in £` });
+        }
+        const receivedAt = parseOptionalDate(p?.receivedAt);
+        if (!receivedAt || receivedAt === "invalid") {
+          return res.status(400).json({ message: `Payment ${n}: enter the date received` });
+        }
+        const item = {
+          amountGBP,
+          receivedAt,
+          method: PAYMENT_METHODS.includes(p?.method) ? p.method : "bank_transfer",
+          reference: String(p?.reference || "").trim().slice(0, 100),
+        };
+        if (p?._id && mongoose.isValidObjectId(p._id)) item._id = p._id;
+        payments.push(item);
+      }
+      next.payments = payments;
+    }
+
+    shipment.finance = next;
+    const derived = derivedPaymentStatus(shipment.toObject());
+    if (derived) shipment.paymentStatus = derived;
+    else if (body.payments !== undefined && !next.payments.length && shipment.paymentStatus !== "on_account") {
+      shipment.paymentStatus = "unpaid";
+    }
+    await shipment.save();
+
+    const saved = shipment.toObject();
+    return res.status(200).json({ finance: saved.finance, money: jobMoney(saved), paymentStatus: saved.paymentStatus });
+  } catch (err) {
+    console.error("Update finance error:", err);
+    return res.status(500).json({ message: "Failed to save job money", error: err.message });
+  }
+}
+
+async function loadReport(req) {
+  const { buildShipmentReport, parseReportRange } = require("../utils/shipmentReport");
+  const range = parseReportRange(req.query);
+  if (range.error) return { error: range.error };
+
+  const filter = { isDeleted: { $ne: true } };
+  let customerName = "";
+  if (req.query.customer) {
+    if (!mongoose.isValidObjectId(req.query.customer)) return { error: "Invalid customer" };
+    filter.customer = req.query.customer;
+    const u = await User.findById(req.query.customer).select("fullname").lean();
+    customerName = u?.fullname || "";
+  }
+  // Jobs booked in range, plus anything with money moving in range
+  filter.$or = [
+    { createdAt: { $gte: range.from, $lt: range.to } },
+    { "finance.payments.receivedAt": { $gte: range.from, $lt: range.to } },
+    { "finance.costs.paidAt": { $gte: range.from, $lt: range.to } },
+  ];
+
+  const shipments = await Shipment.find(filter)
+    .select(
+      "+finance referenceNo status mode serviceType createdAt shipper.name ports cargo.container.size cargo.packages cargo.weight quote.total quote.currency charges paymentStatus customer isDeleted",
+    )
+    .populate("customer", "fullname")
+    .lean();
+
+  return { report: buildShipmentReport(shipments, range), customerName };
+}
+
+/** GET /shipments/report?month=YYYY-MM | ?from=YYYY-MM-DD&to=YYYY-MM-DD [&customer=id]  (admin) */
+async function getShipmentReport(req, res) {
+  try {
+    const { report, customerName, error } = await loadReport(req);
+    if (error) return res.status(400).json({ message: error });
+    return res.status(200).json({ ...report, customerName });
+  } catch (err) {
+    console.error("Shipment report error:", err);
+    return res.status(500).json({ message: "Failed to build report" });
+  }
+}
+
+/** GET /shipments/report/pdf  (same query as above)  (admin) */
+async function getShipmentReportPdf(req, res) {
+  try {
+    const { report, customerName, error } = await loadReport(req);
+    if (error) return res.status(400).json({ message: error });
+    const Setting = require("../models/Setting");
+    const { generateShipmentReportPdf, periodLabel } = require("../utils/generateShipmentReportPdf");
+    const settings = (await Setting.findOne().lean()) || {};
+    const pdf = await generateShipmentReportPdf(report, settings, { customerName });
+    const name = `ELX-Report-${periodLabel(report)}${customerName ? `-${customerName}` : ""}`
+      .replace(/[^A-Za-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    res.set({
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="${name}.pdf"`,
+      "Content-Length": pdf.length,
+    });
+    return res.end(pdf);
+  } catch (err) {
+    console.error("Shipment report PDF error:", err);
+    return res.status(500).json({ message: "Failed to create report PDF" });
   }
 }
 
@@ -2575,6 +2778,10 @@ module.exports = {
   getDashboardStats,
   getOpsDashboard,
   getExecSnapshot,
+  getFinance,
+  updateFinance,
+  getShipmentReport,
+  getShipmentReportPdf,
 
   // ✅ Quote
   saveQuote,
