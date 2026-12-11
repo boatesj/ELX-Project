@@ -2,7 +2,7 @@ export const CUSTOMER_SESSION_KEY = "elx_customer_session_v1";
 export const CUSTOMER_TOKEN_KEY = "elx_customer_token";
 export const CUSTOMER_USER_KEY = "elx_customer_user";
 export const CUSTOMER_REMEMBER_EMAIL_KEY = "elx_customer_login_email_v1";
-export const ALLOWED_CUSTOMER_ROLES = new Set(["customer", "user", "shipper"]);
+export const ALLOWED_CUSTOMER_ROLES = new Set(["customer", "user", "shipper", "consignee", "both"]);
 export const API_BASE_URL = process.env.NEXT_PUBLIC_API_BASE_URL || "http://localhost:8000";
 
 export function clearCustomerAuth() {
