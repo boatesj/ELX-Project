@@ -1,7 +1,7 @@
 // Backend/routes/feedback.js
 const express = require("express");
 const router = express.Router();
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 
 const {
   requestFeedback,

@@ -47,7 +47,7 @@ const {
 
 const { requireAuth, requireRole } = require("../middleware/auth");
 const spamFilter = require("../middleware/spamFilter");
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 
 const publicQuoteLimiter = rateLimit({
   windowMs: 10 * 60 * 1000,

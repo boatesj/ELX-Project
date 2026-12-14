@@ -160,7 +160,7 @@ router.patch("/me/password", requireAuth, async (req, res) => {
  * hands back a set-password token for the existing reset page.
  * Dead once the customer has set a password, a newer link exists, or it expired.
  */
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 const linkLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 10, standardHeaders: true, legacyHeaders: false });
 
 router.get("/link/:code", linkLimiter, async (req, res) => {
