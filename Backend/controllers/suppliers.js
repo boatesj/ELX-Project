@@ -81,6 +81,33 @@ async function updateSupplier(req, res) {
 }
 
 /**
+ * DELETE /suppliers/:id
+ * Only for suppliers no job points at (e.g. a test or a typo). One that has
+ * been used on jobs is kept for the history - untick Active instead.
+ */
+async function deleteSupplier(req, res) {
+  try {
+    if (!mongoose.isValidObjectId(req.params.id)) return res.status(400).json({ message: "Invalid supplier" });
+    const sup = await Supplier.findById(req.params.id).lean();
+    if (!sup) return res.status(404).json({ message: "Supplier not found" });
+    const used = await Shipment.countDocuments({
+      $or: [{ "ops.agent": sup._id }, { "finance.costs.supplierId": sup._id }],
+    });
+    if (used) {
+      return res.status(409).json({
+        message: `${sup.name} is on ${used} job${used === 1 ? "" : "s"}, so it can't be deleted. Untick Active to hide it instead.`,
+        used,
+      });
+    }
+    await Supplier.deleteOne({ _id: sup._id });
+    return res.status(200).json({ deleted: true });
+  } catch (err) {
+    console.error("Delete supplier error:", err);
+    return res.status(500).json({ message: "Failed to delete supplier" });
+  }
+}
+
+/**
  * POST /suppliers/import-from-jobs
  * One-off tidy-up: turn supplier names typed into Job money into Suppliers,
  * and link those cost lines to them. Safe to run again.
@@ -148,4 +175,4 @@ async function importFromJobs(req, res) {
   }
 }
 
-module.exports = { listSuppliers, createSupplier, updateSupplier, importFromJobs };
+module.exports = { listSuppliers, createSupplier, updateSupplier, deleteSupplier, importFromJobs };
