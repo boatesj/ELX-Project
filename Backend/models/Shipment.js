@@ -567,7 +567,7 @@ ShipmentSchema.index({
 
 // ------------------ PRE-VALIDATE LOGIC ------------------
 // Fill in customer due dates for deadlines the customer must act on
-ShipmentSchema.pre("validate", function (next) {
+ShipmentSchema.pre("validate", function () {
   const deadlines = this.ops?.deadlines;
   if (Array.isArray(deadlines) && deadlines.length) {
     const buffer = this.ops.customerBufferHours;
@@ -581,11 +581,10 @@ ShipmentSchema.pre("validate", function (next) {
       }
     }
   }
-  next();
 });
 
 // Generate a unique business reference number before validation if not provided
-ShipmentSchema.pre("validate", async function (next) {
+ShipmentSchema.pre("validate", async function () {
   try {
     // Only generate on NEW docs with no referenceNo explicitly set
     if (this.isNew && !this.referenceNo) {
@@ -619,18 +618,15 @@ ShipmentSchema.pre("validate", async function (next) {
 
       this.referenceNo = `ELX-${modeCode}-${YY}${MM}${DD}-${seq}`;
     }
-
-    next();
   } catch (err) {
     console.error("Error generating referenceNo (pre-validate):", err);
-    next(err);
+    throw err;
   }
 });
 
 // New shipments are booked "now" unless an admin gave another date
-ShipmentSchema.pre("validate", function setBookedAt(next) {
+ShipmentSchema.pre("validate", function setBookedAt() {
   if (this.isNew && !this.bookedAt) this.bookedAt = new Date();
-  next();
 });
 
 module.exports = mongoose.model("Shipment", ShipmentSchema);

@@ -47,10 +47,9 @@ SupplierSchema.statics.TYPES = SUPPLIER_TYPES;
 SupplierSchema.statics.TERMS = PAYMENT_TERMS;
 SupplierSchema.statics.DEFAULT_TERM = DEFAULT_TERM;
 
-SupplierSchema.pre("validate", function setKey(next) {
+SupplierSchema.pre("validate", function setKey() {
   this.nameKey = String(this.name || "").trim().toLowerCase().replace(/\s+/g, " ");
   if (!this.paymentTerm) this.paymentTerm = DEFAULT_TERM[this.type] || "none";
-  next();
 });
 
 module.exports = mongoose.models.Supplier || mongoose.model("Supplier", SupplierSchema);

@@ -150,11 +150,10 @@ ShipmentSchema.index({
 });
 
 // ------------------ PRE-SAVE LOGIC ------------------
-ShipmentSchema.pre("save", function (next) {
+ShipmentSchema.pre("save", function () {
   if (this.referenceNo && !this.referenceNo.startsWith("ELX-UK-")) {
     this.referenceNo = `ELX-UK-${this.referenceNo}`;
   }
-  next();
 });
 
 module.exports = mongoose.model("Shipment", ShipmentSchema);

@@ -20,10 +20,9 @@ const UserSchema = new mongoose.Schema(
 );
 
 // Hash password when it changes
-UserSchema.pre("save", async function (next) {
-  if (!this.isModified("password")) return next();
-  this.password = await bcrypt.hash(this.password, 12); 
-  next();
+UserSchema.pre("save", async function () {
+  if (!this.isModified("password")) return;
+  this.password = await bcrypt.hash(this.password, 12);
 });
 
 // Instance method for login checks

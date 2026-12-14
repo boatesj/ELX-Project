@@ -12,7 +12,7 @@ try {
   morgan = require("morgan");
 } catch (_) {}
 
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 const swaggerUI = require("swagger-ui-express");
 const swaggerJsdoc = require("swagger-jsdoc");
 

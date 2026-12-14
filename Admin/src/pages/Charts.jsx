@@ -3,7 +3,7 @@ import PageShell from "../components/PageShell";
 import { PieChart } from "@mui/x-charts/PieChart";
 import { BarChart } from "@mui/x-charts/BarChart";
 import Papa from "papaparse";
-import jsPDF from "jspdf";
+import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 
 const API_BASE_URL =

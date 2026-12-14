@@ -126,15 +126,10 @@ const UserSchema = new mongoose.Schema(
  * Hash password only when present AND modified.
  * Allows admin-created CRM users (no password yet).
  */
-UserSchema.pre("save", async function (next) {
-  try {
-    if (!this.password) return next();
-    if (!this.isModified("password")) return next();
-    this.password = await bcrypt.hash(this.password, 12);
-    return next();
-  } catch (err) {
-    return next(err);
-  }
+UserSchema.pre("save", async function () {
+  if (!this.password) return;
+  if (!this.isModified("password")) return;
+  this.password = await bcrypt.hash(this.password, 12);
 });
 
 /**
