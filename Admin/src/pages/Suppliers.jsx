@@ -46,6 +46,7 @@ function SupplierForm({ initial, onCancel, onSaved }) {
   const [f, setF] = useState({ ...blank, ...initial, cutoffBufferHours: initial?.cutoffBufferHours ?? "" });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const set = (k) => (e) => {
     const v = e.target.type === "checkbox" ? e.target.checked : e.target.value;
     setF((p) => ({ ...p, [k]: v, ...(k === "type" ? { paymentTerm: DEFAULT_TERM[v] } : {}) }));
@@ -62,6 +63,24 @@ function SupplierForm({ initial, onCancel, onSaved }) {
       onSaved(res.data);
     } catch (err) {
       setError(err.response?.data?.message || "Couldn't save.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await authRequest.delete(`/suppliers/${initial._id}`);
+      onSaved(null);
+    } catch (err) {
+      setError(err.response?.data?.message || "Couldn't delete.");
+      setConfirmDelete(false);
     } finally {
       setSaving(false);
     }
@@ -134,6 +153,19 @@ function SupplierForm({ initial, onCancel, onSaved }) {
         </div>
         <div className="flex gap-2">
           {error ? <span className="text-[11px] text-red-600 self-center">{error}</span> : null}
+          {initial?._id ? (
+            <button
+              type="button"
+              onClick={remove}
+              onBlur={() => setConfirmDelete(false)}
+              disabled={saving}
+              className={`px-3 py-1.5 text-xs rounded-md border ${
+                confirmDelete ? "border-red-600 bg-red-600 text-white" : "border-red-300 bg-white text-red-700"
+              } disabled:opacity-50`}
+            >
+              {confirmDelete ? "Click again to delete" : "Delete"}
+            </button>
+          ) : null}
           <button type="button" onClick={onCancel} className="px-3 py-1.5 text-xs rounded-md border border-gray-300 bg-white">
             Cancel
           </button>
