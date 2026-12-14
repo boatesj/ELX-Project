@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { authRequest } from "../requestMethods";
+import DocLink from "./DocLink";
 
 // Commercial invoice vs packing list. Customs (e.g. Ghana) assesses duty from
 // these two documents, so they must agree before the cargo moves.
@@ -254,17 +255,17 @@ export default function CustomsDocsPanel({ shipment, onSaved }) {
                   <td className="px-3 py-1.5">
                     {docSelect(form.invoice.documentUrl, setInv("documentUrl"))}
                     {form.invoice.documentUrl ? (
-                      <a href={form.invoice.documentUrl} target="_blank" rel="noreferrer" className="text-[10px] text-[#1A2930] underline">
+                      <DocLink shipmentId={shipment._id} fileUrl={form.invoice.documentUrl} className="ml-1 text-[10px] text-[#1A2930] underline">
                         Open
-                      </a>
+                      </DocLink>
                     ) : null}
                   </td>
                   <td className="px-3 py-1.5">
                     {docSelect(form.packingList.documentUrl, setPl("documentUrl"))}
                     {form.packingList.documentUrl ? (
-                      <a href={form.packingList.documentUrl} target="_blank" rel="noreferrer" className="text-[10px] text-[#1A2930] underline">
+                      <DocLink shipmentId={shipment._id} fileUrl={form.packingList.documentUrl} className="ml-1 text-[10px] text-[#1A2930] underline">
                         Open
-                      </a>
+                      </DocLink>
                     ) : null}
                   </td>
                 </tr>

@@ -13,6 +13,9 @@ const {
   addTrackingEvent,
   addDocument,
   uploadDocument,
+  getDocumentLink,
+  getDocumentPrivacy,
+  makeDocumentsPrivate,
   updateStatus,
   getDashboardStats,
   getOpsDashboard,
@@ -217,6 +220,27 @@ router.get("/me/list", requireAuth, getUserShipment);
  * @access  Admin
  */
 router.get("/", requireAuth, requireRole("admin"), getAllShipments);
+
+/**
+ * @route   GET /shipments/documents/privacy  |  POST /shipments/documents/make-private
+ * @desc    Count / move older public uploads to private storage
+ * @access  Admin only
+ */
+router.get("/documents/privacy", requireAuth, requireRole("admin"), getDocumentPrivacy);
+router.post("/documents/make-private", requireAuth, requireRole("admin"), makeDocumentsPrivate);
+
+/**
+ * @route   GET /shipments/:id/documents/link?url=&download=1
+ * @desc    Short-lived link to open one document
+ * @access  Admin, or the customer the shipment belongs to (controller checks)
+ */
+router.get(
+  "/:id/documents/link",
+  requireAuth,
+  validateObjectIdParam("id"),
+  handleValidation,
+  getDocumentLink,
+);
 
 /**
  * @route   GET /shipments/:id
