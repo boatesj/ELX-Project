@@ -8,6 +8,7 @@ const { checkEori } = require("../utils/taxIds");
 const path = require("path");
 const { Readable } = require("stream");
 const cloudinary = require("../config/cloudinary");
+const privateDocs = require("../utils/privateDocs");
 
 // ✅ Mail dispatcher (local util abstraction)
 // Controllers should not depend on BackgroundServices folder structure.
@@ -1495,14 +1496,17 @@ async function uploadDocument(req, res) {
 
     const docName = name || file.originalname || "Uploaded document";
 
+    // "authenticated": the stored address won't open on its own -
+    // View/Download ask the server for a short-lived signed link.
     const uploadedFile = await uploadBufferToCloudinary(file.buffer, {
       public_id: buildSafePublicId(file.originalname || "document"),
       resource_type: getCloudinaryResourceType(file),
+      type: "authenticated",
     });
 
     const docEntry = {
       name: docName,
-      fileUrl: uploadedFile.secure_url,
+      ...privateDocs.fieldsFromUpload(uploadedFile),
       uploadedAt: new Date(),
       uploadedBy: req?.user?.id || undefined,
     };
@@ -1521,6 +1525,98 @@ async function uploadDocument(req, res) {
       message: "Failed to upload document",
       error: err.message,
     });
+  }
+}
+
+/**
+ * GET /shipments/:id/documents/link?url=<fileUrl>&download=1
+ * Admin, or the customer the shipment belongs to. Private files get a signed
+ * link that expires in a few minutes; older public files come back as stored.
+ */
+async function getDocumentLink(req, res) {
+  try {
+    const url = String(req.query.url || "").trim();
+    if (!url) return res.status(400).json({ message: "Which document?" });
+
+    const { shipment, error } = await findAccessibleShipmentById(req, req.params.id, {
+      lean: true,
+      populateCustomer: false,
+    });
+    if (error) {
+      const code = error === "Invalid shipment id" ? 400 : error === "Unauthorized" ? 401 : 404;
+      return res.status(code).json({ message: error });
+    }
+
+    const doc = (shipment.documents || []).find((d) => d.fileUrl === url);
+    if (!doc) return res.status(404).json({ message: "Document not found on this shipment" });
+
+    const link = privateDocs.openLink(doc, { download: req.query.download === "1" });
+    if (!link.url) return res.status(404).json({ message: "This document has no file yet" });
+    return res.status(200).json(link);
+  } catch (err) {
+    console.error("Document link error:", err);
+    return res.status(500).json({ message: "Couldn't open the document" });
+  }
+}
+
+/** Shipments holding shipment-docs uploads that are still public. */
+async function findPublicUploads() {
+  const shipments = await Shipment.find({ "documents.fileUrl": /res\.cloudinary\.com\/.+\/upload\// })
+    .select("referenceNo documents customsDocs")
+    .lean();
+  const found = [];
+  for (const s of shipments) {
+    (s.documents || []).forEach((d, i) => {
+      if (privateDocs.isPublicShipmentUpload(d)) found.push({ shipment: s, index: i, doc: d });
+    });
+  }
+  return found;
+}
+
+/** GET /shipments/documents/privacy - how many uploads anyone can still open */
+async function getDocumentPrivacy(req, res) {
+  try {
+    const found = await findPublicUploads();
+    return res.status(200).json({
+      publicCount: found.length,
+      shipments: new Set(found.map((f) => String(f.shipment._id))).size,
+    });
+  } catch (err) {
+    console.error("Document privacy check error:", err);
+    return res.status(500).json({ message: "Couldn't check documents" });
+  }
+}
+
+/**
+ * POST /shipments/documents/make-private
+ * Moves older public uploads to authenticated, one by one. Safe to run again:
+ * anything already private is skipped, and a file that fails stays as it was.
+ */
+async function makeDocumentsPrivate(req, res) {
+  try {
+    const found = await findPublicUploads();
+    let moved = 0;
+    const failed = [];
+    for (const { shipment, index, doc } of found) {
+      try {
+        const fields = await privateDocs.makeUploadPrivate(doc);
+        if (!fields) continue;
+        const set = {};
+        for (const [k, v] of Object.entries(fields)) set[`documents.${index}.${k}`] = v;
+        // Customs check points at files by address - keep those in step
+        if (shipment.customsDocs?.invoice?.documentUrl === doc.fileUrl) set["customsDocs.invoice.documentUrl"] = fields.fileUrl;
+        if (shipment.customsDocs?.packingList?.documentUrl === doc.fileUrl) set["customsDocs.packingList.documentUrl"] = fields.fileUrl;
+        await Shipment.updateOne({ _id: shipment._id, [`documents.${index}.fileUrl`]: doc.fileUrl }, { $set: set });
+        moved += 1;
+      } catch (e) {
+        console.error(`Make private failed for ${doc.fileUrl}:`, e?.message || e);
+        failed.push({ referenceNo: shipment.referenceNo, name: doc.name, reason: e?.error?.message || e?.message || "error" });
+      }
+    }
+    return res.status(200).json({ moved, failed, remaining: failed.length });
+  } catch (err) {
+    console.error("Make documents private error:", err);
+    return res.status(500).json({ message: "Couldn't update documents" });
   }
 }
 
@@ -3104,6 +3200,9 @@ module.exports = {
   addTrackingEvent,
   addDocument,
   uploadDocument,
+  getDocumentLink,
+  getDocumentPrivacy,
+  makeDocumentsPrivate,
   updateStatus,
   getDashboardStats,
   getOpsDashboard,

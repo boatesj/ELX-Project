@@ -213,6 +213,28 @@ function ShipmentDetailsInner({ id }: { id: string }) {
   const [quoteBusy, setQuoteBusy] = useState(false);
   const [quoteOkMsg, setQuoteOkMsg] = useState("");
   const [quoteErrMsg, setQuoteErrMsg] = useState("");
+  const [docErrMsg, setDocErrMsg] = useState("");
+
+  // Documents are private: ask the server for a link that expires in a few minutes.
+  const openDoc = async (doc: unknown, download = false) => {
+    const fileUrl = getDocUrl(doc);
+    if (!fileUrl) return;
+    setDocErrMsg("");
+    // Open the tab during the click - browsers block pop-ups opened after an await.
+    const win = window.open("", "_blank");
+    try {
+      const qs = new URLSearchParams({ url: fileUrl, ...(download ? { download: "1" } : {}) });
+      const resp = await fetch(`${API_V1}/shipments/${id}/documents/link?${qs}`, {
+        headers: { Authorization: `Bearer ${readCustomerToken()}` },
+      });
+      const payload = (await resp.json().catch(() => ({}))) as { url?: string; message?: string };
+      if (!resp.ok || !payload.url) throw new Error(payload.message || "Couldn't open the document");
+      if (win) { win.opener = null; win.location.href = payload.url; } else { window.location.href = payload.url; }
+    } catch (e) {
+      if (win) win.close();
+      setDocErrMsg(e instanceof Error ? e.message : "Couldn't open the document");
+    }
+  };
 
   useEffect(() => {
     const onStorage = () => setHasToken(Boolean(localStorage.getItem(CUSTOMER_TOKEN_KEY) || sessionStorage.getItem(CUSTOMER_TOKEN_KEY)));
@@ -499,6 +521,7 @@ function ShipmentDetailsInner({ id }: { id: string }) {
                 <p className="text-xs md:text-sm text-slate-600 mt-1">View or download documents shared by Ellcworth Operations. Some documents are only released at specific milestones.</p>
               </div>
               <div className="p-4">
+                {docErrMsg ? <p className="mb-3 text-[12px] text-red-600" role="alert">{docErrMsg}</p> : null}
                 {documents.length > 0 ? (
                   <div className="divide-y divide-[#E5E7EB] rounded-lg border border-[#E5E7EB] bg-white">
                     {documents.map((doc, index) => {
@@ -516,11 +539,11 @@ function ShipmentDetailsInner({ id }: { id: string }) {
                             </div>
                           </div>
                           <div className="flex items-center gap-2">
-                            <button type="button" onClick={() => { const url = getDocUrl(doc); if (url) window.open(url,"_blank","noopener,noreferrer"); }} disabled={!actionable}
+                            <button type="button" onClick={() => openDoc(doc)} disabled={!actionable}
                               className={`inline-flex items-center gap-2 px-3 py-2 rounded-full text-[12px] font-semibold border transition ${!actionable ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed" : "bg-[#1A2930] text-white border-[#1A2930] hover:bg-[#FFA500] hover:text-[#1A2930] hover:border-[#FFA500]"}`}>
                               <FaEye />View
                             </button>
-                            <button type="button" onClick={() => { const url = getDocUrl(doc); if (url) window.open(url,"_blank","noopener,noreferrer"); }} disabled={!actionable}
+                            <button type="button" onClick={() => openDoc(doc, true)} disabled={!actionable}
                               className={`inline-flex items-center gap-2 px-3 py-2 rounded-full text-[12px] font-semibold border transition ${!actionable ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed" : "bg-white text-[#1A2930] border-[#1A2930]/40 hover:border-[#FFA500] hover:text-[#FFA500]"}`}>
                               <FaDownload />Download
                             </button>

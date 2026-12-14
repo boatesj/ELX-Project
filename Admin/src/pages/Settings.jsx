@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import PageShell from "../components/PageShell";
 import { authRequest } from "../requestMethods";
+import DocumentPrivacy from "../components/DocumentPrivacy";
 
 /* ----------------------------- UI Primitives ----------------------------- */
 
@@ -708,6 +709,10 @@ export default function Settings() {
                     </Button>
                   </div>
                 </div>
+              </SectionCard>
+
+              <SectionCard title="Customer documents" hint="Private by default">
+                <DocumentPrivacy />
               </SectionCard>
             </>
           )}

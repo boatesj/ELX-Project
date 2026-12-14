@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { authRequest } from "../requestMethods";
+import DocLink from "../components/DocLink";
 import DuplicateBookingPanel from "../components/DuplicateBookingPanel";
 import BookingOpsPanel from "../components/BookingOpsPanel";
 import JobMoneyPanel from "../components/JobMoneyPanel";
@@ -2829,14 +2830,13 @@ const Shipment = () => {
                         className="flex items-center justify-between border border-gray-100 rounded-md px-3 py-2"
                       >
                         <div className="flex flex-col">
-                          <a
-                            href={doc.fileUrl}
-                            target="_blank"
-                            rel="noreferrer"
+                          <DocLink
+                            shipmentId={shipment._id}
+                            fileUrl={doc.fileUrl}
                             className="text-[13px] font-medium text-[#1A2930] hover:text-[#FFA500]"
                           >
                             {doc.name}
-                          </a>
+                          </DocLink>
                           <span className="text-[10px] text-gray-500">
                             Uploaded{" "}
                             {doc.uploadedAt
@@ -3009,14 +3009,13 @@ const Shipment = () => {
                         className="flex items-center justify-between border border-gray-100 rounded-md px-3 py-2"
                       >
                         <div className="flex flex-col">
-                          <a
-                            href={doc.fileUrl}
-                            target="_blank"
-                            rel="noreferrer"
+                          <DocLink
+                            shipmentId={shipment._id}
+                            fileUrl={doc.fileUrl}
                             className="text-[13px] font-medium text-[#1A2930] hover:text-[#FFA500]"
                           >
                             {doc.name}
-                          </a>
+                          </DocLink>
                           <span className="text-[10px] text-gray-500">
                             Uploaded{" "}
                             {doc.uploadedAt

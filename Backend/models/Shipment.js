@@ -44,6 +44,11 @@ const DocumentSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     fileUrl: { type: String, required: true, trim: true },
+    // Set on private uploads: where the file sits on Cloudinary
+    publicId: { type: String, trim: true },
+    resourceType: { type: String, trim: true },
+    deliveryType: { type: String, trim: true }, // "authenticated" = needs a signed link
+    format: { type: String, trim: true },
     uploadedAt: { type: Date, default: Date.now },
     uploadedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User" },
   },
