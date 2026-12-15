@@ -23,6 +23,8 @@ export default function ResetPasswordPage({ params }: { params: Promise<{ token:
     state: "checking",
     message: "",
   });
+  // Minimum length comes from Settings > Security (server checks it again on submit)
+  const [minLength, setMinLength] = useState(10);
 
   useEffect(() => {
     if (!hasToken) return;
@@ -33,7 +35,10 @@ export default function ResetPasswordPage({ params }: { params: Promise<{ token:
           signal: ac.signal,
         });
         const data = await resp.json().catch(() => null);
-        if (resp.ok && data?.valid) setLinkCheck({ state: "ok", message: "" });
+        if (resp.ok && data?.valid) {
+          if (Number.isFinite(data?.minLength)) setMinLength(data.minLength);
+          setLinkCheck({ state: "ok", message: "" });
+        }
         else
           setLinkCheck({
             state: "bad",
@@ -56,7 +61,7 @@ export default function ResetPasswordPage({ params }: { params: Promise<{ token:
   const validate = () => {
     if (!hasToken) return "This reset link is invalid or incomplete.";
     if (!form.password || !form.confirmPassword) return "Please enter and confirm your new password.";
-    if (form.password.length < 8) return "Password must be at least 8 characters long.";
+    if (form.password.length < minLength) return `Password must be at least ${minLength} characters.`;
     if (form.password !== form.confirmPassword) return "Passwords do not match.";
     return "";
   };
@@ -131,7 +136,7 @@ export default function ResetPasswordPage({ params }: { params: Promise<{ token:
                     onChange={onChange("password")}
                     type={showPassword ? "text" : "password"}
                     autoComplete="new-password"
-                    placeholder="Enter new password"
+                    placeholder={`New password (at least ${minLength} characters)`}
                     className="w-full bg-transparent outline-none px-3 py-3 text-sm md:text-base placeholder-gray-500"
                     required
                   />
