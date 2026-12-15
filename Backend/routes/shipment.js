@@ -16,6 +16,7 @@ const {
   getDocumentLink,
   getDocumentPrivacy,
   makeDocumentsPrivate,
+  updateChecklist,
   updateStatus,
   getDashboardStats,
   getOpsDashboard,
@@ -408,6 +409,15 @@ router.put(
   validateObjectIdParam("id"),
   handleValidation,
   updateFinance,
+);
+
+router.patch(
+  "/:id/checklist",
+  requireAuth,
+  requireRole("admin"),
+  validateObjectIdParam("id"),
+  handleValidation,
+  updateChecklist,
 );
 
 router.patch(

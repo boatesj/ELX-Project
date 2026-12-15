@@ -7,6 +7,7 @@
 const { formatLondon, normaliseWhatsAppPhone } = require("./bookingOps");
 const { jobMoney } = require("./jobMoney");
 const { supplierPaymentsDue } = require("./supplierDue");
+const { checklistReminders } = require("./containerChecklist");
 
 const DAY = 24 * 60 * 60 * 1000;
 const HOUR = 60 * 60 * 1000;
@@ -21,6 +22,13 @@ const SIGN_OFF = ["Any questions, call or text us on 07776 234234.", "Ellcworth 
 
 const ts = (d) => (d ? new Date(d).getTime() : NaN);
 const gbp = (n) => `£${Number(n || 0).toLocaleString("en-GB", { maximumFractionDigits: 2 })}`;
+
+/** "Container MSCU1234567 · Seal AB123" for container jobs, "" when neither is known. */
+function containerLine(s) {
+  const c = s?.cargo?.container || {};
+  const parts = [c.containerNo && `Container ${String(c.containerNo).toUpperCase()}`, c.sealNo && `Seal ${String(c.sealNo).toUpperCase()}`].filter(Boolean);
+  return parts.join(" · ");
+}
 
 /** First name for individuals, contact person's first name for businesses/institutions. */
 function greetingName(customer, fallback) {
@@ -44,7 +52,7 @@ function whatsappLink(phoneRaw, text) {
  * @param {Set<string>} doneKeys keys already sent/dismissed (and snoozed ones still asleep)
  * @returns {object[]} reminders, most urgent first
  */
-function buildReminders(shipments, now = new Date(), doneKeys = new Set(), supplierList = []) {
+function buildReminders(shipments, now = new Date(), doneKeys = new Set(), supplierList = [], extra = []) {
   const t = now.getTime();
   const out = [];
 
@@ -108,12 +116,14 @@ function buildReminders(shipments, now = new Date(), doneKeys = new Set(), suppl
       const days = Number.isFinite(since) ? Math.floor((t - since) / DAY) : 0;
       if (money.outstandingGBP > 0 && days >= 3 && days <= 120) {
         const stage = days >= 21 ? "21d" : days >= 10 ? "10d" : "3d";
+        const box = containerLine(s);
         const text = [
           `Hi ${name},`,
           "",
           stage === "3d"
             ? `Your shipment ref ${ref} is on its way. Our invoice balance of ${gbp(money.outstandingGBP)} is now due – could you let us know when payment will be made?`
             : `A reminder that ${gbp(money.outstandingGBP)} is still outstanding for shipment ref ${ref}. Please arrange payment, or let us know if there's a problem we can help with.`,
+          ...(box ? ["", box] : []),
           "",
           ...SIGN_OFF,
         ].join("\n");
@@ -123,13 +133,24 @@ function buildReminders(shipments, now = new Date(), doneKeys = new Set(), suppl
           kind: "payment",
           severity: stage === "21d" ? "high" : "medium",
           title: `${gbp(money.outstandingGBP)} outstanding`,
-          detail: `${days} days since shipping${money.receivedGBP ? ` · ${gbp(money.receivedGBP)} received` : ""}`,
+          detail: `${days} days since shipping${money.receivedGBP ? ` · ${gbp(money.receivedGBP)} received` : ""}${box ? ` · ${box}` : ""}`,
           dueAt: new Date(since + 3 * DAY).toISOString(),
           amountGBP: money.outstandingGBP,
           message: text,
           ...whatsappLink(phoneRaw, text),
         });
       }
+    }
+
+    // 2b) Container checklist: steps after booking that are stuck
+    for (const r of checklistReminders(s, {
+      now,
+      base,
+      name,
+      whatsapp: (text) => whatsappLink(phoneRaw, text),
+      signOff: SIGN_OFF,
+    })) {
+      push(r);
     }
 
     // 3) Quote follow-up: quote sent 3+ days ago and no answer
@@ -184,13 +205,60 @@ function buildReminders(shipments, now = new Date(), doneKeys = new Set(), suppl
     });
   }
 
+  for (const r of extra) push(r);
+
   const rank = { critical: 0, high: 1, medium: 2, low: 3 };
   out.sort((a, b) => rank[a.severity] - rank[b.severity] || new Date(a.dueAt) - new Date(b.dueAt));
   return out;
 }
 
+/**
+ * Carrier schedule changes (CarrierSailing.changes). Internal, no customer
+ * message: staff decide whether to tell the customers on that vessel.
+ * @param {object[]} sailings lean CarrierSailing with a recent lastChangeAt
+ * @param {Map<string, {id, referenceNo}[]>} bookings our jobs on each sailing
+ */
+function sailingChangeReminders(sailings, bookings = new Map()) {
+  const out = [];
+  const day = (d) => (d ? formatLondon(d).replace(/, \d{2}:\d{2}$/, "") : "?");
+  for (const s of sailings) {
+    const last = (s.changes || []).filter((c) => +new Date(c.at) === +new Date(s.lastChangeAt));
+    if (!last.length) continue;
+    const ours = bookings.get(String(s._id)) || [];
+    const vessel = `${s.vesselName}${s.voyage ? ` ${s.voyage}` : ""}`;
+    const what = last
+      .map((c) =>
+        c.field === "removed"
+          ? "dropped from the schedule"
+          : c.field === "back"
+            ? "back on the schedule"
+            : `${c.field === "departure" ? "ETD" : "ETA"} ${day(c.from)} → ${day(c.to)}`,
+      )
+      .join(", ");
+    out.push({
+      shipmentId: String(s._id),
+      referenceNo: `${s.carrierName || s.carrier} · ${vessel}`,
+      customer: ours.length ? `Our bookings: ${ours.map((b) => b.referenceNo).join(", ")}` : "No ELX bookings matched",
+      customerId: null,
+      sailingId: String(s._id),
+      key: `${s._id}:sailing:${new Date(s.lastChangeAt).getTime()}`,
+      kind: "sailing",
+      severity: ours.length ? (last.some((c) => c.field === "removed") ? "critical" : "high") : "low",
+      title: `${vessel}: ${what}`,
+      detail: `${s.from} → ${s.to}`,
+      dueAt: new Date(s.lastChangeAt).toISOString(),
+      message: "",
+      phone: "",
+      url: "",
+    });
+  }
+  return out;
+}
+
 const KIND_LABELS = {
   cutoff: "Customer cut-offs",
+  sailing: "Schedule changes",
+  checklist: "Container bookings",
   supplier: "Suppliers to pay",
   payment: "Payments to chase",
   quote: "Quotes to follow up",
@@ -221,7 +289,11 @@ function buildDigestEmail(reminders, { adminUrl = "https://admin.ellcworth.com",
         (r) => `<div style="padding:8px 0;border-bottom:1px solid #eee;font-size:13px">
         <strong>${esc(r.customer)}</strong> · ${esc(r.referenceNo)}<br>
         ${esc(r.title)} <span style="color:#6B7280">– ${esc(r.detail)}</span><br>
-        ${r.url ? `<a href="${esc(r.url)}" style="color:#15803D;font-weight:bold">Send WhatsApp${r.phone ? "" : " (no number on file)"}</a>&nbsp;·&nbsp;` : ""}<a href="${esc(adminUrl)}/shipments/${esc(r.shipmentId)}" style="color:#1A2930">Open shipment</a></div>`,
+        ${r.url ? `<a href="${esc(r.url)}" style="color:#15803D;font-weight:bold">Send WhatsApp${r.phone ? "" : " (no number on file)"}</a>&nbsp;·&nbsp;` : ""}${
+          r.kind === "sailing"
+            ? `<a href="${esc(adminUrl)}/calendar" style="color:#1A2930">Open calendar</a>`
+            : `<a href="${esc(adminUrl)}/shipments/${esc(r.shipmentId)}" style="color:#1A2930">Open shipment</a>`
+        }</div>`,
       )
       .join("")}`,
           )
@@ -245,4 +317,4 @@ function buildDigestEmail(reminders, { adminUrl = "https://admin.ellcworth.com",
   return { subject, html, text };
 }
 
-module.exports = { buildReminders, buildDigestEmail, KIND_LABELS, greetingName };
+module.exports = { containerLine, buildReminders, buildDigestEmail, sailingChangeReminders, KIND_LABELS, greetingName };

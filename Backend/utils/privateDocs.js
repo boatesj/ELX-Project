@@ -56,12 +56,34 @@ function docLocation(doc) {
   return parseCloudinaryUrl(doc.fileUrl);
 }
 
+/**
+ * Cloudinary's own address for an authenticated file carries a signature
+ * ("s--abc--") that never expires - anyone holding it can open the file.
+ * We keep the address without it, which on its own gets a 401.
+ */
+const stripSignature = (url) => String(url || "").replace(/\/s--[^/]+--(?=\/)/, "");
+const hasSignature = (url) => /\/s--[^/]+--\//.test(String(url || ""));
+
+// Raw files keep their extension in the public id; older uploads lost it,
+// so downloads arrived without ".pdf". Taken from the document's own name.
+const RAW_EXTS = ["pdf", "doc", "docx", "xls", "xlsx", "txt"];
+function missingExtension(loc, doc) {
+  if (!loc || loc.resourceType !== "raw" || /\.[a-z0-9]{2,5}$/i.test(loc.publicId)) return "";
+  const m = String(doc?.name || "").toLowerCase().match(/\.([a-z0-9]{2,5})$/);
+  return m && RAW_EXTS.includes(m[1]) ? m[1] : "";
+}
+
 const isPrivate = (loc) => !!loc && (loc.deliveryType === "authenticated" || loc.deliveryType === "private");
 
-/** A one-off shipment-docs upload that anyone with the link can still open. */
+/**
+ * A shipment-docs file that still needs tidying: public, stored with a
+ * never-expiring signature, or a raw file missing its extension.
+ */
 function isPublicShipmentUpload(doc) {
   const loc = parseCloudinaryUrl(doc?.fileUrl);
-  return !!loc && loc.deliveryType === "upload" && loc.publicId.startsWith(DOCS_FOLDER + "/");
+  if (!loc || !loc.publicId.startsWith(DOCS_FOLDER + "/")) return false;
+  if (loc.deliveryType === "upload") return true;
+  return hasSignature(doc.fileUrl) || !!missingExtension(loc, doc);
 }
 
 /**
@@ -85,7 +107,7 @@ function openLink(doc, { download = false, now = Date.now() } = {}) {
 /** Fields to save with a new private upload (from Cloudinary's upload result). */
 function fieldsFromUpload(result) {
   return {
-    fileUrl: result.secure_url,
+    fileUrl: stripSignature(result.secure_url),
     publicId: result.public_id,
     resourceType: result.resource_type,
     deliveryType: result.type,
@@ -93,17 +115,27 @@ function fieldsFromUpload(result) {
   };
 }
 
-/** Switch an existing public upload to authenticated. Returns the new fields. */
+/**
+ * Make one stored file private and tidy: public -> authenticated, add a lost
+ * extension, drop the stored signature. Returns the new fields, or null.
+ */
 async function makeUploadPrivate(doc) {
   const loc = parseCloudinaryUrl(doc.fileUrl);
-  if (!loc || loc.deliveryType !== "upload") return null;
-  const result = await cloudinary.uploader.rename(loc.publicId, loc.publicId, {
-    resource_type: loc.resourceType,
-    type: "upload",
-    to_type: "authenticated",
-    invalidate: true,
-  });
-  return fieldsFromUpload(result);
+  if (!loc) return null;
+  const ext = missingExtension(loc, doc);
+  if (loc.deliveryType === "upload" || ext) {
+    const result = await cloudinary.uploader.rename(loc.publicId, ext ? `${loc.publicId}.${ext}` : loc.publicId, {
+      resource_type: loc.resourceType,
+      type: loc.deliveryType,
+      to_type: "authenticated",
+      invalidate: true,
+    });
+    return fieldsFromUpload(result);
+  }
+  if (hasSignature(doc.fileUrl)) {
+    return { ...loc, fileUrl: stripSignature(doc.fileUrl) };
+  }
+  return null;
 }
 
 module.exports = {
@@ -113,6 +145,7 @@ module.exports = {
   docLocation,
   isPrivate,
   isPublicShipmentUpload,
+  stripSignature,
   openLink,
   fieldsFromUpload,
   makeUploadPrivate,

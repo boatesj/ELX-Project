@@ -31,6 +31,13 @@ const SettingSchema = new mongoose.Schema(
       digestTime: { type: String, default: "08:30" }, // HH:mm
       lastDigestDate: { type: String, default: "" }, // YYYY-MM-DD (London) of the last reminder email
     },
+    // Carrier schedule refresh (controllers/schedules.js) - written by the server only
+    schedules: {
+      lastRunAt: { type: Date },
+      lastRunDate: { type: String, default: "" }, // YYYY-MM-DD (London)
+      lastTrigger: { type: String, default: "" },
+      lastResults: { type: mongoose.Schema.Types.Mixed, default: [] },
+    },
     targets: {
       monthlyRevenueGBP: { type: Number, default: 0, min: 0 }, // 0 = not set
       quoteTurnaroundHours: { type: Number, default: 24, min: 1 },

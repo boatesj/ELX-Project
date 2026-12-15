@@ -4,6 +4,7 @@ import { authRequest } from "../requestMethods";
 import DocLink from "../components/DocLink";
 import DuplicateBookingPanel from "../components/DuplicateBookingPanel";
 import BookingOpsPanel from "../components/BookingOpsPanel";
+import ContainerChecklistPanel from "../components/ContainerChecklistPanel";
 import JobMoneyPanel from "../components/JobMoneyPanel";
 import CustomsDocsPanel from "../components/CustomsDocsPanel";
 import SimilarJobsPanel from "../components/SimilarJobsPanel";
@@ -1337,7 +1338,29 @@ const Shipment = () => {
 
       {/* Carrier booking, agent deadlines, WhatsApp (containers) */}
       {shipment.mode === "Container" ? (
-        <BookingOpsPanel key={shipment._id} shipment={shipment} />
+        // Remounts when the checklist changes the B/L number, so this panel never saves a stale one
+        <BookingOpsPanel key={`${shipment._id}-${shipment.ops?.blNumber || ""}`} shipment={shipment} />
+      ) : null}
+
+      {/* After booking: release, haulage, container/seal, UCR, agent queries, draft & final B/L */}
+      {shipment.mode === "Container" ? (
+        <ContainerChecklistPanel
+          key={`checklist-${shipment._id}`}
+          shipment={shipment}
+          onSaved={({ ops, container }) => {
+            setShipment((prev) => ({
+              ...(prev || {}),
+              ops: { ...(prev?.ops || {}), ...ops },
+              cargo: { ...(prev?.cargo || {}), container: { ...(prev?.cargo?.container || {}), ...container } },
+            }));
+            // Keep the main form in step so saving it doesn't put old numbers back
+            setForm((f) => ({
+              ...f,
+              containerNo: container?.containerNo ?? f.containerNo,
+              containerSealNo: container?.sealNo ?? f.containerSealNo,
+            }));
+          }}
+        />
       ) : null}
 
       {/* Commercial invoice vs packing list (internal) */}

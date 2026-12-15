@@ -2,10 +2,90 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import PageShell from "../components/PageShell";
 import { authRequest } from "../requestMethods";
+import CarrierSchedulesBar from "../components/CarrierSchedulesBar";
+
+// ---------------- Carrier sailing details ----------------
+
+const CUTOFF_NAMES = {
+  DCO: "Documentation cut-off",
+  VCO: "VGM cut-off",
+  FCO: "FCL delivery cut-off",
+  PCO: "Port cut-off",
+  ECP: "Empty pick-up from",
+  EFC: "Earliest full delivery",
+  CUA: "Customs acceptance",
+};
+const dt = (v) =>
+  v
+    ? new Date(v).toLocaleString("en-GB", { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" })
+    : "–";
+
+function SailingDetails({ s }) {
+  return (
+    <div className="space-y-1">
+      <p>
+        <span className="text-gray-500">Vessel: </span>
+        {s.vessel}
+        {s.voyage ? ` · voyage ${s.voyage}` : ""}
+        {s.service ? ` · ${s.service}` : ""}
+      </p>
+      <p>
+        <span className="text-gray-500">ETD: </span>
+        {dt(s.departure)} <span className="text-gray-500">· ETA: </span>
+        {dt(s.arrival)}
+        {s.transitDays ? ` (${s.transitDays} days)` : ""}
+      </p>
+      <p>
+        <span className="text-gray-500">Routing: </span>
+        {s.transhipPorts?.length ? `via ${s.transhipPorts.join(", ")}` : "direct"}
+      </p>
+      {s.cutOffs?.length ? (
+        <ul className="text-[12px] text-gray-300">
+          {s.cutOffs.map((c) => (
+            <li key={`${c.code}-${c.at}`}>
+              {CUTOFF_NAMES[c.code] || c.code}: {dt(c.at)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {s.changes?.length ? (
+        <div className="text-[12px]">
+          <span className="text-amber-300 font-semibold">Changes: </span>
+          {s.changes
+            .map((c) =>
+              c.field === "removed"
+                ? `dropped (${dt(c.at)})`
+                : c.field === "back"
+                  ? `back on schedule (${dt(c.at)})`
+                  : `${c.field === "departure" ? "ETD" : "ETA"} ${dt(c.from)} → ${dt(c.to)}`,
+            )
+            .join("; ")}
+        </div>
+      ) : null}
+      <p>
+        <span className="text-gray-500">Our bookings: </span>
+        {s.bookings?.length ? (
+          s.bookings.map((b, i) => (
+            <span key={b.id}>
+              {i ? ", " : ""}
+              <Link className="underline" to={`/shipments/${b.id}`}>
+                {b.referenceNo}
+              </Link>
+            </span>
+          ))
+        ) : (
+          <span className="text-gray-500">none on this vessel</span>
+        )}
+      </p>
+      {s.status === "removed" ? <p className="text-red-300 font-semibold">No longer on the carrier’s schedule.</p> : null}
+    </div>
+  );
+}
 
 // ---------------- Categories & filters ----------------
 
 const CATEGORIES = {
+  sailing: { label: "Carrier sailings", chip: "bg-teal-500/15 text-teal-100 border-teal-400/30", dot: "bg-teal-400" },
   milestone: { label: "Shipment dates", chip: "bg-sky-500/15 text-sky-200 border-sky-400/30", dot: "bg-sky-400" },
   deadline: { label: "Agent cut-offs", chip: "bg-amber-500/15 text-amber-100 border-amber-400/40", dot: "bg-amber-400" },
   customer_due: { label: "Customer due dates", chip: "bg-violet-500/15 text-violet-100 border-violet-400/30", dot: "bg-violet-400" },
@@ -14,6 +94,7 @@ const CATEGORIES = {
 };
 
 const DEFAULT_FILTERS = {
+  sailing: true,
   milestone: true,
   deadline: true,
   customer_due: true,
@@ -322,13 +403,15 @@ export default function Calendar() {
             {loading ? <span className="text-[11px] text-gray-500">Loading…</span> : null}
           </div>
           <div className="flex flex-wrap gap-2">
-            {["milestone", "deadline", "customer_due", "event"].map((k) =>
+            {["sailing", "milestone", "deadline", "customer_due", "event"].map((k) =>
               filterBtn(k, CATEGORIES[k].label, CATEGORIES[k].dot),
             )}
             {filterBtn("holidayGB", "UK holidays", "bg-gray-400")}
             {filterBtn("holidayGH", "Ghana holidays", "bg-gray-400")}
           </div>
         </div>
+
+        <CarrierSchedulesBar onRefreshed={load} />
 
         {error ? (
           <div className="mb-3 rounded-xl border border-red-400/30 bg-red-500/10 px-3 py-2 text-[12px] text-red-100">{error}</div>
@@ -520,9 +603,11 @@ export default function Calendar() {
             {openItem.route ? (
               <p>
                 <span className="text-gray-500">Route: </span>
-                {openItem.route} ({openItem.mode === "air" ? "air" : "sea"})
+                {openItem.route}
+                {openItem.sailing ? "" : ` (${openItem.mode === "air" ? "air" : "sea"})`}
               </p>
             ) : null}
+            {openItem.sailing ? <SailingDetails s={openItem.sailing} /> : null}
             {openItem.location ? (
               <p>
                 <span className="text-gray-500">Location: </span>
