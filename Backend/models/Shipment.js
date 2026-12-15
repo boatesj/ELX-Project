@@ -137,6 +137,29 @@ const DeadlineSchema = new mongoose.Schema(
   { _id: true }
 );
 
+// After-booking checklist (utils/containerChecklist.js): one row per step ticked
+const ChecklistStepSchema = new mongoose.Schema(
+  {
+    key: { type: String, required: true, trim: true },
+    doneAt: { type: Date },
+    by: { type: String, trim: true, default: "" },
+    note: { type: String, trim: true, default: "" },
+  },
+  { _id: false }
+);
+
+// Questions from the booking agent that we owe an answer to
+const AgentQuerySchema = new mongoose.Schema(
+  {
+    text: { type: String, required: true, trim: true },
+    raisedAt: { type: Date, default: Date.now },
+    answeredAt: { type: Date },
+    answer: { type: String, trim: true, default: "" },
+    by: { type: String, trim: true, default: "" },
+  },
+  { _id: true }
+);
+
 const OpsSchema = new mongoose.Schema(
   {
     agentBookingRef: { type: String, trim: true, default: "" }, // e.g. S00125773
@@ -145,6 +168,9 @@ const OpsSchema = new mongoose.Schema(
     boxOnly: { type: Boolean }, // true = box only, false = haulage, unset = unknown
     requestedAt: { type: Date }, // when the empty box is delivered
     blNumber: { type: String, trim: true, default: "" },
+    ucr: { type: String, trim: true, default: "" }, // export UCR sent to the agent
+    checklist: { type: [ChecklistStepSchema], default: [] },
+    agentQueries: { type: [AgentQuerySchema], default: [] },
     customerBufferHours: { type: Number, default: DEFAULT_BUFFER_HOURS, min: 0 },
     deadlines: { type: [DeadlineSchema], default: [] },
   },

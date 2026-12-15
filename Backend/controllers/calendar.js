@@ -1,5 +1,7 @@
 const CalendarEvent = require("../models/CalendarEvent");
 const Shipment = require("../models/Shipment");
+const CarrierSailing = require("../models/CarrierSailing");
+const { bookingsBySailing } = require("./schedules");
 const { createLog } = require("../utils/createLog");
 
 // --- helpers ---
@@ -591,6 +593,38 @@ async function getFeed(req, res) {
           });
         }
       }
+    }
+
+    // Carrier sailings (published schedules, e.g. Hapag-Lloyd London Gateway -> Tema)
+    const sailings = await CarrierSailing.find({ departure: inRange }).sort({ departure: 1 }).lean();
+    const bookings = sailings.length ? await bookingsBySailing(sailings) : new Map();
+    for (const s of sailings) {
+      const vessel = `${s.vesselName}${s.voyage ? ` ${s.voyage}` : ""}`;
+      const ours = bookings.get(String(s._id)) || [];
+      const recent = s.lastChangeAt && now - new Date(s.lastChangeAt).getTime() < 7 * 24 * 60 * 60 * 1000;
+      push(s.departure, {
+        id: `sailing-${s._id}`,
+        title: `${s.status === "removed" ? "Dropped: " : recent ? "Changed: " : ""}${s.carrierName || s.carrier} – ${vessel} sails`,
+        category: "sailing",
+        source: "carrier",
+        route: `${s.fromName || s.from} → ${s.toName || s.to}`,
+        sailing: {
+          carrier: s.carrierName || s.carrier,
+          vessel: s.vesselName,
+          voyage: s.voyage,
+          service: [s.serviceCode, s.serviceName].filter(Boolean).join(" "),
+          departure: s.departure,
+          arrival: s.arrival,
+          transitDays: s.transitDays,
+          transhipPorts: s.transhipPorts || [],
+          cutOffs: s.cutOffs || [],
+          changes: (s.changes || []).slice(-5),
+          status: s.status,
+          bookings: ours,
+        },
+        changed: Boolean(recent),
+        overdue: false,
+      });
     }
 
     // Manual events (old copies made by "Sync from shipments" are left out:

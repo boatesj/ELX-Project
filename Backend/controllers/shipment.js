@@ -9,6 +9,7 @@ const path = require("path");
 const { Readable } = require("stream");
 const cloudinary = require("../config/cloudinary");
 const privateDocs = require("../utils/privateDocs");
+const containerChecklist = require("../utils/containerChecklist");
 
 // ✅ Mail dispatcher (local util abstraction)
 // Controllers should not depend on BackgroundServices folder structure.
@@ -228,6 +229,8 @@ function stripInternalForCustomer(shipment) {
   if (clean.ops && typeof clean.ops === "object") {
     clean.ops = { ...clean.ops };
     delete clean.ops.agentInvoice; // our costs, never the customer's business
+    delete clean.ops.checklist; // our to-do list
+    delete clean.ops.agentQueries; // between us and the agent
   }
   delete clean.finance; // our costs and margin, never the customer's business
   delete clean.customsDocs; // internal paperwork check
@@ -1448,13 +1451,14 @@ function getCloudinaryResourceType(file) {
   return "raw";
 }
 
-function buildSafePublicId(originalName = "document") {
+// Raw files (PDF, Word, Excel) keep their extension in the public id,
+// otherwise they download without ".pdf". Images get theirs from Cloudinary.
+function buildSafePublicId(originalName = "document", keepExt = false) {
   const ext = path.extname(originalName);
   const base = path.basename(originalName, ext) || "document";
+  const safe = (s) => s.replace(/\s+/g, "-").replace(/[^a-zA-Z0-9._-]/g, "");
 
-  return `${Date.now()}-${base}`
-    .replace(/\s+/g, "-")
-    .replace(/[^a-zA-Z0-9._-]/g, "");
+  return safe(`${Date.now()}-${base}`) + (keepExt ? safe(ext.toLowerCase()) : "");
 }
 
 function uploadBufferToCloudinary(fileBuffer, options = {}) {
@@ -1499,7 +1503,7 @@ async function uploadDocument(req, res) {
     // "authenticated": the stored address won't open on its own -
     // View/Download ask the server for a short-lived signed link.
     const uploadedFile = await uploadBufferToCloudinary(file.buffer, {
-      public_id: buildSafePublicId(file.originalname || "document"),
+      public_id: buildSafePublicId(file.originalname || "document", getCloudinaryResourceType(file) === "raw"),
       resource_type: getCloudinaryResourceType(file),
       type: "authenticated",
     });
@@ -1561,7 +1565,7 @@ async function getDocumentLink(req, res) {
 
 /** Shipments holding shipment-docs uploads that are still public. */
 async function findPublicUploads() {
-  const shipments = await Shipment.find({ "documents.fileUrl": /res\.cloudinary\.com\/.+\/upload\// })
+  const shipments = await Shipment.find({ "documents.fileUrl": /res\.cloudinary\.com\/.+\/shipment-docs\// })
     .select("referenceNo documents customsDocs")
     .lean();
   const found = [];
@@ -2636,6 +2640,118 @@ async function updateOps(req, res) {
 }
 
 /**
+ * PATCH /shipments/:id/checklist  (admin)
+ * After-booking checklist for container jobs.
+ * Body (one of):
+ *   { step, done: true|false, note?, values?: { containerNo, sealNo, ucr, blNumber }, releaseReason? }
+ *   { addQuery: "text" }
+ *   { answerQuery: { id, answer? } }   { reopenQuery: id }
+ * Sending the final B/L while money is owed needs releaseReason (409 otherwise).
+ */
+async function updateChecklist(req, res) {
+  try {
+    const body = req.body || {};
+    const shipment = await Shipment.findOne({ _id: req.params.id, isDeleted: false }).select("+finance");
+    if (!shipment) return res.status(404).json({ message: "Shipment not found" });
+    if (shipment.mode !== "Container") return res.status(400).json({ message: "The checklist is for container bookings" });
+
+    const me = req.user?.id ? await User.findById(req.user.id).select("fullname email").lean() : null;
+    const by = me?.fullname || me?.email || "admin";
+    const now = new Date();
+    if (!shipment.ops) shipment.ops = {};
+    let action = "";
+
+    if (body.addQuery !== undefined) {
+      const text = String(body.addQuery || "").trim();
+      if (!text) return res.status(400).json({ message: "What did the agent ask?" });
+      shipment.ops.agentQueries.push({ text: text.slice(0, 500), raisedAt: now, by });
+      action = "Agent query added";
+    } else if (body.answerQuery || body.reopenQuery) {
+      const id = String(body.answerQuery?.id || body.reopenQuery || "");
+      const q = shipment.ops.agentQueries.id(id);
+      if (!q) return res.status(404).json({ message: "Query not found" });
+      if (body.answerQuery) {
+        q.answeredAt = now;
+        q.answer = String(body.answerQuery.answer || "").trim().slice(0, 500);
+        q.by = by;
+        action = "Agent query answered";
+      } else {
+        q.answeredAt = undefined;
+        action = "Agent query reopened";
+      }
+    } else {
+      const step = containerChecklist.STEPS.find((s) => s.key === body.step);
+      if (!step) return res.status(400).json({ message: "Unknown checklist step" });
+
+      // Values the step records, stored where the rest of the system reads them
+      const v = body.values || {};
+      const clean = (x) => String(x ?? "").trim().slice(0, 60);
+      if (v.containerNo !== undefined || v.sealNo !== undefined) {
+        if (!shipment.cargo) shipment.cargo = {};
+        if (!shipment.cargo.container) shipment.cargo.container = {};
+        if (v.containerNo !== undefined) shipment.cargo.container.containerNo = clean(v.containerNo).toUpperCase();
+        if (v.sealNo !== undefined) shipment.cargo.container.sealNo = clean(v.sealNo).toUpperCase();
+        shipment.markModified("cargo");
+      }
+      if (v.ucr !== undefined) shipment.ops.ucr = clean(v.ucr);
+      if (v.blNumber !== undefined) shipment.ops.blNumber = clean(v.blNumber);
+
+      const done = body.done !== false;
+      let note = String(body.note || "").trim().slice(0, 300);
+
+      if (done && step.key === "container_seal") {
+        const c = shipment.cargo?.container || {};
+        if (!c.containerNo || !c.sealNo) return res.status(400).json({ message: "Enter the container and seal numbers first" });
+      }
+      if (done && step.key === "ucr_sent" && !shipment.ops.ucr) {
+        return res.status(400).json({ message: "Enter the UCR first" });
+      }
+      if (done && step.key === "bl_released") {
+        const { jobMoney } = require("../utils/jobMoney");
+        const { outstandingGBP } = jobMoney(shipment.toObject());
+        if (outstandingGBP > 0) {
+          const why = String(body.releaseReason || "").trim();
+          if (!why) {
+            return res.status(409).json({
+              code: "BALANCE_OUTSTANDING",
+              outstandingGBP: Math.round(outstandingGBP * 100) / 100,
+              message: `£${outstandingGBP.toLocaleString("en-GB", { maximumFractionDigits: 2 })} is still owed on this job. Release the B/L anyway?`,
+            });
+          }
+          note = `Released with £${outstandingGBP.toLocaleString("en-GB", { maximumFractionDigits: 2 })} outstanding: ${why}`.slice(0, 300);
+        }
+      }
+
+      const list = (shipment.ops.checklist || []).filter((c) => c.key !== step.key);
+      if (done) list.push({ key: step.key, doneAt: now, by, note });
+      shipment.ops.checklist = list;
+      action = done ? `Checklist: ${step.label}` : `Checklist undone: ${step.label}`;
+    }
+
+    shipment.markModified("ops");
+    await shipment.save();
+
+    await createLog(req, {
+      type: "shipment",
+      action,
+      ref: shipment._id.toString(),
+      meta: { referenceNo: shipment.referenceNo, step: body.step || null },
+    });
+
+    const plain = shipment.toObject();
+    return res.status(200).json({
+      ops: { ...plain.ops },
+      container: plain.cargo?.container || {},
+      checklist: containerChecklist.checklistState(plain),
+    });
+  } catch (err) {
+    if (err?.name === "ValidationError") return res.status(400).json({ message: err.message });
+    console.error("Checklist update error:", err);
+    return res.status(500).json({ message: "Couldn't update the checklist" });
+  }
+}
+
+/**
  * GET /shipments/:id/whatsapp  (admin)
  * Returns { phone, text, url } — url opens WhatsApp with the message ready.
  * Phone: customer's account phone, falling back to the shipper phone.
@@ -3203,6 +3319,7 @@ module.exports = {
   getDocumentLink,
   getDocumentPrivacy,
   makeDocumentsPrivate,
+  updateChecklist,
   updateStatus,
   getDashboardStats,
   getOpsDashboard,

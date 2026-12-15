@@ -8,6 +8,16 @@ import { authRequest } from "../requestMethods";
 const GROUPS = [
   { kind: "cutoff", title: "Customer cut-offs", hint: "Paperwork or the loaded box due from the customer within 48 hours, or late." },
   {
+    kind: "sailing",
+    title: "Schedule changes",
+    hint: "A carrier moved or dropped a sailing in the last 3 days. Where our bookings are on that vessel, tell the customers.",
+  },
+  {
+    kind: "checklist",
+    title: "Container bookings",
+    hint: "Steps after booking that are stuck: box release, haulage, container and seal numbers, UCR, agent queries, draft and final B/L. Tick them off in the shipment's checklist.",
+  },
+  {
     kind: "supplier",
     title: "Suppliers to pay",
     hint: "Unpaid supplier costs that are now due: airfreight before they act, sea agents before the final BL, customs before goods release. Tick the cost as paid in Job money.",
@@ -145,14 +155,14 @@ export default function Reminders() {
                           <span className="font-semibold">{r.customer}</span>
                         )}{" "}
                         ·{" "}
-                        <Link to={`/shipments/${r.shipmentId}`} className="font-mono text-xs hover:underline">
+                        <Link to={r.kind === "sailing" ? "/calendar" : `/shipments/${r.shipmentId}`} className="font-mono text-xs hover:underline">
                           {r.referenceNo}
                         </Link>
                       </p>
                       <p className="text-xs text-gray-700">
                         {r.title} <span className="text-gray-500">– {r.detail}</span>
                       </p>
-                      {r.kind !== "supplier" && !r.phone ? (
+                      {r.message && !r.phone ? (
                         <p className="text-[11px] text-amber-700">No WhatsApp number on file – WhatsApp will ask who to send it to.</p>
                       ) : null}
                       {r.message ? (
@@ -171,13 +181,13 @@ export default function Reminders() {
                       ) : null}
                     </div>
                     <div className="flex flex-wrap gap-1.5 shrink-0">
-                      {r.kind === "supplier" ? (
+                      {!r.message ? (
                         <Link
-                          to={`/shipments/${r.shipmentId}`}
+                          to={r.kind === "sailing" ? "/calendar" : `/shipments/${r.shipmentId}`}
                           className="px-3 py-1.5 text-xs font-semibold rounded-md bg-[#1A2930] text-white hover:bg-[#FFA500]"
-                          title="Open the shipment and tick the cost as paid in Job money"
+                          title={r.kind === "supplier" ? "Open the shipment and tick the cost as paid in Job money" : r.kind === "sailing" ? "See the sailing on the calendar" : "Open the shipment's checklist"}
                         >
-                          Open Job money
+                          {r.kind === "supplier" ? "Open Job money" : r.kind === "sailing" ? "Open calendar" : "Open checklist"}
                         </Link>
                       ) : (
                         <button

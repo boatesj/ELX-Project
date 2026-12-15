@@ -1,10 +1,12 @@
 const Shipment = require("../models/Shipment");
 const ReminderLog = require("../models/ReminderLog");
 const Setting = require("../models/Setting");
-const { buildReminders, buildDigestEmail } = require("../utils/reminders");
+const { buildReminders, buildDigestEmail, sailingChangeReminders } = require("../utils/reminders");
 const { dispatchMail } = require("../utils/dispatchMail");
 const { londonParts } = require("../utils/bookingOps");
 const Supplier = require("../models/Supplier");
+const CarrierSailing = require("../models/CarrierSailing");
+const { bookingsBySailing } = require("./schedules");
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -28,7 +30,7 @@ async function loadCandidates() {
     ],
   })
     .select(
-      "+finance referenceNo status paymentStatus serviceType mode pickup.date shippingDate updatedAt createdAt quote.sentAt quote.total quote.currency charges ops.deadlines ops.boxOnly shipper.name shipper.phone customer",
+      "+finance referenceNo status paymentStatus serviceType mode pickup.date shippingDate updatedAt createdAt quote.sentAt quote.total quote.currency charges ops.deadlines ops.boxOnly ops.requestedAt ops.checklist ops.agentQueries ops.blNumber ops.ucr cargo.container isDeleted shipper.name shipper.phone customer",
     )
     .populate("customer", "fullname phone email accountType contactPerson")
     .lean();
@@ -36,12 +38,18 @@ async function loadCandidates() {
 
 /** Today's reminders (shared by the page and the morning email). */
 async function currentReminders(now = new Date()) {
-  const [shipments, done, suppliers] = await Promise.all([
+  const [shipments, done, suppliers, sailings] = await Promise.all([
     loadCandidates(),
     doneKeySet(now),
     Supplier.find({}).select("name nameKey paymentTerm phone").lean(),
+    // Carrier schedule changes in the last 3 days, for sailings not yet gone
+    CarrierSailing.find({
+      lastChangeAt: { $gte: new Date(now.getTime() - 3 * DAY) },
+      departure: { $gte: new Date(now.getTime() - DAY) },
+    }).lean(),
   ]);
-  return buildReminders(shipments, now, done, suppliers);
+  const bookings = sailings.length ? await bookingsBySailing(sailings) : new Map();
+  return buildReminders(shipments, now, done, suppliers, sailingChangeReminders(sailings, bookings));
 }
 
 /** GET /admin/reminders */
@@ -67,7 +75,7 @@ async function listReminders(req, res) {
 async function markReminder(req, res) {
   try {
     const { key, action, days } = req.body || {};
-    if (!key || !/^[a-f0-9]{24}:(cutoff|payment|quote|supplier):/.test(String(key))) {
+    if (!key || !/^[a-f0-9]{24}:(cutoff|payment|quote|supplier|checklist|sailing):/.test(String(key))) {
       return res.status(400).json({ message: "Unknown reminder" });
     }
     if (!["sent", "done", "snoozed"].includes(action)) return res.status(400).json({ message: "Unknown action" });

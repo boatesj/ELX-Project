@@ -55,7 +55,7 @@ export default function DocumentPrivacy() {
             ) : (
               <span className="text-amber-300">
                 {count} older upload{count === 1 ? "" : "s"} on {status.shipments} shipment
-                {status.shipments === 1 ? "" : "s"} can still be opened by anyone with the link.
+                {status.shipments === 1 ? "" : "s"} still need{count === 1 ? "s" : ""} making private.
               </span>
             )}
           </p>

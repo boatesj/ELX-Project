@@ -297,6 +297,7 @@ app.use("/api/v1/admin/analytics", analyticsRoute);
 app.use("/api/v1/admin/logs", logsRoute);
 app.use("/api/v1/admin/calendar", calendarRoute);
 app.use("/api/v1/admin/reminders", require("./routes/reminders"));
+app.use("/api/v1/admin/schedules", require("./routes/schedules"));
 app.use("/api/v1/suppliers", require("./routes/suppliers"));
 app.use("/api/v1/marketing", marketingRoute);
 app.use("/api/v1/search", searchRoute);
@@ -358,6 +359,8 @@ mongoose
     });
     // Morning reminder email (see controllers/reminders.js)
     require("./controllers/reminders").startReminderScheduler();
+    // Nightly carrier schedule refresh (controllers/schedules.js) - idle until keys are set
+    require("./controllers/schedules").startScheduleSync();
   })
   .catch((err) => {
     console.error("❌ DB connection failed:", err.message);
