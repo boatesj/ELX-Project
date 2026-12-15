@@ -3,6 +3,7 @@ const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const { createLog } = require("../utils/createLog");
 const crypto = require("crypto");
+const passwordPolicy = require("../utils/passwordPolicy");
 
 // Unified secret helper (matches your other files)
 function jwtSecret() {
@@ -104,6 +105,9 @@ const registerUser = async (req, res) => {
     }
 
     const normalizedEmail = String(email).toLowerCase().trim();
+    const pwProblem = await passwordPolicy.checkPassword(password, normalizedEmail);
+    if (pwProblem) return res.status(400).json({ message: pwProblem });
+
     const existing = await User.findOne({ email: normalizedEmail });
     if (existing) {
       return res.status(409).json({ message: "Email already registered." });
@@ -164,7 +168,7 @@ const loginUser = async (req, res) => {
 
     const normalizedEmail = String(email).toLowerCase().trim();
     const user = await User.findOne({ email: normalizedEmail }).select(
-      "+password",
+      "+password +failedLogins +lockedUntil",
     );
 
     if (!user) {
@@ -187,8 +191,14 @@ const loginUser = async (req, res) => {
       return res.status(401).json({ message: "Invalid credentials." });
     }
 
+    const lockedFor = passwordPolicy.lockedMinutesLeft(user);
+    if (lockedFor) {
+      return res.status(429).json({ message: passwordPolicy.lockedMessage(lockedFor) });
+    }
+
     const ok = await user.comparePassword(password);
     if (!ok) {
+      const { locked } = await passwordPolicy.recordFailure(user);
       try {
         await createLog(
           makeAuthLogReq({
@@ -199,14 +209,19 @@ const loginUser = async (req, res) => {
           }),
           {
             type: "auth",
-            action: "Login failed (invalid password)",
+            action: locked ? "Account locked (too many wrong passwords)" : "Login failed (invalid password)",
             ref: user.email,
             meta: { ip: req.ip, ua: req.headers["user-agent"] },
           },
         );
       } catch (_) {}
+      if (locked) {
+        return res.status(429).json({ message: passwordPolicy.lockedMessage(passwordPolicy.LOCK_MINUTES) });
+      }
       return res.status(401).json({ message: "Invalid credentials." });
     }
+
+    await passwordPolicy.clearFailures(user);
 
     try {
       await createLog(
@@ -226,7 +241,7 @@ const loginUser = async (req, res) => {
     } catch (_) {}
 
     const accessToken = signToken(user);
-    const { password: _pw, ...safe } = user.toObject();
+    const { password: _pw, failedLogins: _f, lockedUntil: _l, ...safe } = user.toObject();
 
     // preserve your existing response shape
     return res.status(200).json({ ...safe, accessToken });
@@ -258,7 +273,7 @@ const customerLoginUser = async (req, res) => {
 
     const normalizedEmail = String(email).toLowerCase().trim();
     const user = await User.findOne({ email: normalizedEmail }).select(
-      "+password",
+      "+password +failedLogins +lockedUntil",
     );
 
     if (!user) {
@@ -307,8 +322,14 @@ const customerLoginUser = async (req, res) => {
       });
     }
 
+    const lockedFor = passwordPolicy.lockedMinutesLeft(user);
+    if (lockedFor) {
+      return res.status(429).json({ ok: false, message: passwordPolicy.lockedMessage(lockedFor) });
+    }
+
     const ok = await user.comparePassword(password);
     if (!ok) {
+      const { locked } = await passwordPolicy.recordFailure(user);
       try {
         await createLog(
           makeAuthLogReq({
@@ -319,16 +340,23 @@ const customerLoginUser = async (req, res) => {
           }),
           {
             type: "auth",
-            action: "Customer login failed (invalid password)",
+            action: locked ? "Customer account locked (too many wrong passwords)" : "Customer login failed (invalid password)",
             ref: user.email,
             meta: { ip: req.ip, ua: req.headers["user-agent"] },
           },
         );
       } catch (_) {}
+      if (locked) {
+        return res
+          .status(429)
+          .json({ ok: false, message: passwordPolicy.lockedMessage(passwordPolicy.LOCK_MINUTES) });
+      }
       return res
         .status(401)
         .json({ ok: false, message: "Invalid credentials." });
     }
+
+    await passwordPolicy.clearFailures(user);
 
     // Minimal, portal-safe customer object (no password)
     const safeUser = {
@@ -387,7 +415,8 @@ const requestPasswordReset = async (req, res) => {
     const { user, error } = await verifySetupToken(token);
     if (error) return res.status(400).json({ valid: false, message: error });
 
-    return res.status(200).json({ valid: true, userId: user._id });
+    const { minLength } = await passwordPolicy.getPolicy();
+    return res.status(200).json({ valid: true, userId: user._id, minLength });
   } catch (err) {
     return res
       .status(400)
@@ -412,7 +441,12 @@ const resetPassword = async (req, res) => {
     const { user, error } = await verifySetupToken(token);
     if (error) return res.status(400).json({ message: error });
 
+    const pwProblem = await passwordPolicy.checkPassword(password, user.email);
+    if (pwProblem) return res.status(400).json({ message: pwProblem });
+
     user.password = password;
+    user.failedLogins = 0; // a new password also lifts any lockout
+    user.lockedUntil = undefined;
     user.status = "active";
     user.welcomeMailSent = true;
     await user.save();

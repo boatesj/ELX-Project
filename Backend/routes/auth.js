@@ -2,6 +2,7 @@ const express = require("express");
 const jwt = require("jsonwebtoken");
 const bcrypt = require("bcryptjs");
 const User = require("../models/User");
+const passwordPolicy = require("../utils/passwordPolicy");
 const {
   registerUser,
   loginUser,
@@ -136,6 +137,9 @@ router.patch("/me/password", requireAuth, async (req, res) => {
       return res
         .status(400)
         .json({ ok: false, message: "Current password is incorrect" });
+
+    const pwProblem = await passwordPolicy.checkPassword(newPassword, user.email);
+    if (pwProblem) return res.status(400).json({ ok: false, message: pwProblem });
 
     user.password = newPassword; // triggers hashing via pre-save hook
     await user.save();

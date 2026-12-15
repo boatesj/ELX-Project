@@ -104,6 +104,9 @@ const UserSchema = new mongoose.Schema(
       type: String,
       select: false,
     },
+    // Lockout after repeated wrong passwords (Settings > Security)
+    failedLogins: { type: Number, default: 0, select: false },
+    lockedUntil: { type: Date, select: false },
     // Additional fields from old system
     age: { type: Number, min: 0, max: 130 },
     // Soft delete + onboarding
