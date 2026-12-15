@@ -245,14 +245,40 @@ function checklistReminders(s, { now = new Date(), base, name, whatsapp, signOff
   if (Number.isFinite(finalAt)) {
     const money = jobMoney(s);
     const owed = money.outstandingGBP > 0;
-    internal({
-      key: `${s._id}:checklist:bl_released:${owed ? "held" : "ready"}`,
-      severity: owed ? "medium" : "high",
-      title: owed ? `Final B/L held: ${gbp(money.outstandingGBP)} outstanding` : "Send the final B/L to the shipper",
-      detail: [owed ? "Chase payment, then release" : "Job is paid", boxLine(s)].filter(Boolean).join(" · "),
-      dueAt: new Date(finalAt).toISOString(),
-      amountGBP: owed ? money.outstandingGBP : undefined,
-    });
+    const box = boxLine(s);
+    if (owed) {
+      // Customer chaser: the B/L is ready and waiting on payment
+      const text = [
+        `Hi ${name},`,
+        "",
+        `Good news – the final Bill of Lading for ref ${ref} is ready. We'll release it to you as soon as the balance of ${gbp(money.outstandingGBP)} is paid.`,
+        ...(box ? ["", box] : []),
+        "",
+        "Please reply here once payment is made, or call us if anything is unclear.",
+        "",
+        ...signOff,
+      ].join("\n");
+      out.push({
+        ...base,
+        kind: "checklist",
+        key: `${s._id}:checklist:bl_released:held`,
+        severity: "high",
+        title: `Final B/L held: ${gbp(money.outstandingGBP)} outstanding`,
+        detail: ["Chase payment, then release", box].filter(Boolean).join(" · "),
+        dueAt: new Date(finalAt).toISOString(),
+        amountGBP: money.outstandingGBP,
+        message: text,
+        ...whatsapp(text),
+      });
+    } else {
+      internal({
+        key: `${s._id}:checklist:bl_released:ready`,
+        severity: "high",
+        title: "Send the final B/L to the shipper",
+        detail: ["Job is paid", box].filter(Boolean).join(" · "),
+        dueAt: new Date(finalAt).toISOString(),
+      });
+    }
   }
 
   return out;
